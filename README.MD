@@ -30,10 +30,16 @@ make clean   # Removes build/* and target/*
 Load directly into a cartridge slot (no RAM reservation required):
 
 ```bash
-openmsx -carta target/ldrom.rom
+openmsx -carta target/ldrom.rom -script printer.tcl
 ```
 
 ### Option 2: RAM Binary (`target/ldctrl.bin`)
+
+Start openMSX with `target/` mounted as disk A on a Disk-BASIC machine (without `-carta` so the RAM hook handles `CALL` / `_` directly):
+
+```bash
+openmsx -machine Yamaha_YIS-805-128R2 -diska target -script printer.tcl
+```
 
 Reserve high RAM below `0xC000` before loading from disk:
 
@@ -44,11 +50,21 @@ BLOAD "LDCTRL.BIN",R
 
 Both formats expose the exact same `CALL` / `_` commands (`_SEARCH(12000)` is equivalent to `CALL SEARCH(12000)`).
 
+### Inspecting Output in openMSX
+
+With `-script printer.tcl`, openMSX logs emitted Pioneer RS-232C commands to `printer.log`. To watch them in a terminal:
+
+```bash
+tail -f printer.log | tr '\r' '\n'
+```
+
+*(openMSX buffers logger output; run `unplug printerport; plug printerport logger` in the openMSX console or close openMSX to flush immediately.)*
+
 ---
 
 ## Supported Commands
 
-All emitted strings are terminated with Carriage Return (`\r` / `0x0D`).
+Covers all 18 Pioneer PX-7 P-BASIC commands (core LaserDisc commands active, PX-7-specific graphics/table commands stubbed safely), plus `LDCFG` and `LDRAW`. All emitted strings are terminated with Carriage Return (`\r` / `0x0D`).
 
 | MSX-BASIC Command | Wire Output | Description |
 | :--- | :--- | :--- |
@@ -57,6 +73,7 @@ All emitted strings are terminated with Carriage Return (`\r` / `0x0D`).
 | `CALL REMOTE(dev, "P@")` | `RJ\r` | Reject / Stop |
 | `CALL REMOTE(dev, "S+")` / `"S-"` | `NF\r` / `NR\r` | Scan forward / reverse |
 | `CALL REMOTE(dev, "M+")` / `"M-"` | `MF\r` / `MR\r` | Multi-speed forward / reverse |
+| `CALL REMOTE(dev, "C+")` / `"C-"` / `"C"` | `120SP\r` / `30SP\r` / `60SP\r` | Multi-speed preset (fast / slow / normal) |
 | `CALL REMOTE(dev, "F+")` / `"F-"` | `SF\r` / `SR\r` | Step forward / reverse |
 | `CALL REMOTE(dev, "D+")` / `"D-"` | `1DS\r` / `0DS\r` | Frame/chapter display on / off |
 | `CALL REMOTE(dev, "A+")` / `"A-"` | `3AD\r` / `0AD\r` | Audio stereo / mute |
@@ -73,11 +90,13 @@ All emitted strings are terminated with Carriage Return (`\r` / `0x0D`).
 | `CALL MUTE(n)` | `3AD`/`0AD`/`2AD`/`1AD` | `0`=stereo, `1`=mute, `2`=R, `3`=L |
 | `CALL EXTV(var)` | *(sets `var = 1`)* | Reports external video present (int, single, or double var) |
 | `CALL VIDEO` / `CALL VIDEO(n[, ...])` | `1VD\r` / `0VD\r` | Video control (`0`=off, `!=0`=on) |
-| `CALL PAN(...)` | *(no-op)* | Safe PX-7 compatibility stub |
 | `CALL LD` | `PL\r` | Start disc playback |
+| `CALL LDRAW("<cmd>")` | `<cmd>\r` | Raw Pioneer Level III RS-232C pass-through (appends `\r` if omitted) |
 | `CALL LDCFG(0)` | *(prints `1` or `2`)* | Print active transport via BIOS `CHPUT` (`0x00A2`) |
 | `CALL LDCFG(1)` | *(selects mode 1)* | Parallel printer port via BIOS `LPTOUT` (`0x00A5`) (default) |
 | `CALL LDCFG(2)` | *(selects mode 2)* | MSX RS-232C (Intel 8251 @ `0x80`/`0x81`, 4800 8N1) |
+| `CALL PAN(...)`, `CALL DEF UNIV(...)` / `DEV UNIV(...)` | *(no-op)* | Safe PX-7 compatibility stub |
+| `CALL BLIND(...)`, `CALL LCOPY`, `CALL SCLOAD(...)`, `CALL SCSAVE(...)`, `CALL SYMBOL(...)` | *(no-op)* | Safe PX-7 graphics compatibility stubs |
 
 Unrecognized `CALL` / `_` names chain cleanly back to MSX-BASIC (other cartridge ROMs or `Syntax error`).
 

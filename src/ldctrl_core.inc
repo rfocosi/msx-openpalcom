@@ -193,7 +193,7 @@ CMD_TABLE:
 
         .ascii  "PAN"
         .db     0
-        .dw     CMD_PAN
+        .dw     CMD_STUB
 
         .ascii  "LD"
         .db     0
@@ -202,6 +202,43 @@ CMD_TABLE:
         .ascii  "LDCFG"
         .db     0
         .dw     CMD_LDCFG
+
+        .ascii  "LDRAW"
+        .db     0
+        .dw     CMD_LDRAW
+
+        .ascii  "DEF UNIV"
+        .db     0
+        .dw     CMD_STUB
+
+        .db     0x97
+        .ascii  " UNIV"
+        .db     0
+        .dw     CMD_STUB
+
+        .ascii  "DEV UNIV"
+        .db     0
+        .dw     CMD_STUB
+
+        .ascii  "BLIND"
+        .db     0
+        .dw     CMD_STUB
+
+        .ascii  "LCOPY"
+        .db     0
+        .dw     CMD_STUB
+
+        .ascii  "SCLOAD"
+        .db     0
+        .dw     CMD_STUB
+
+        .ascii  "SCSAVE"
+        .db     0
+        .dw     CMD_STUB
+
+        .ascii  "SYMBOL"
+        .db     0
+        .dw     CMD_STUB
 
         .db     0               ; End of table
 
@@ -479,12 +516,38 @@ CMD_VIDEO:
         pop     hl
         ret
 
-; CALL PAN  |  CALL PAN(...)
-CMD_PAN:
+; Safe no-op stub for PX-7 compatibility commands (PAN, DEF/DEV UNIV, BLIND,
+; LCOPY, SCLOAD, SCSAVE, SYMBOL). Consumes optional "(...)" argument list.
+CMD_STUB:
         cp      #'('
         ret     nz
         inc     hl              ; Consume '('
         jp      SKIP_TO_RPAREN
+
+; CALL LDRAW("<cmd>") - Raw Pioneer Level III RS-232C pass-through.
+; Sends string bytes directly; appends CR (0x0D) unless already CR-terminated.
+CMD_LDRAW:
+        call    EXPECT_LPAREN
+        call    EVAL_STR        ; B = len, DE = string ptr, HL preserved
+        call    EXPECT_RPAREN
+        ld      a, b
+        or      a
+        ret     z               ; Empty string -> nothing to send
+        push    hl              ; Preserve BASIC text pointer
+10$:
+        ld      a, (de)
+        ld      c, a            ; Track last transmitted byte
+        call    SEND_BYTE
+        inc     de
+        djnz    10$
+        ld      a, c
+        cp      #0x0D           ; Already CR-terminated?
+        jr      z, 20$
+        ld      a, #0x0D
+        call    SEND_BYTE
+20$:
+        pop     hl
+        ret
 
 ; CALL LD - Starts disc playback (PL\r)
 CMD_LD:
@@ -624,6 +687,8 @@ DISPATCH_REM_CMD:
         jr      z, 50$
         cp      #'A'
         jr      z, 60$
+        cp      #'C'
+        jr      z, 70$
         ret                     ; 'W' (wait) or unknown -> safe no-op
 
 10$:    ; P: P+ or P -> PL, P/ -> ST, P@ -> RJ
@@ -678,6 +743,17 @@ DISPATCH_REM_CMD:
         ld      hl, #STR_0AD_CR
         jr      z, 99$
         ld      hl, #STR_3AD_CR
+        jr      99$
+
+70$:    ; C: C+ -> 120SP, C- -> 30SP, C -> 60SP
+        ld      a, h
+        cp      #'+'
+        ld      hl, #STR_120SP_CR
+        jr      z, 99$
+        cp      #'-'
+        ld      hl, #STR_30SP_CR
+        jr      z, 99$
+        ld      hl, #STR_60SP_CR
 
 99$:
         jp      SEND_STR
@@ -1101,6 +1177,12 @@ STR_1AD_CR:     .ascii  "1AD"
 STR_2AD_CR:     .ascii  "2AD"
                 .db     0x0D, 0
 STR_3AD_CR:     .ascii  "3AD"
+                .db     0x0D, 0
+STR_120SP_CR:   .ascii  "120SP"
+                .db     0x0D, 0
+STR_60SP_CR:    .ascii  "60SP"
+                .db     0x0D, 0
+STR_30SP_CR:    .ascii  "30SP"
                 .db     0x0D, 0
 STR_FR:         .ascii  "FR"
                 .db     0

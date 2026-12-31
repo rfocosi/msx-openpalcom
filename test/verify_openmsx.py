@@ -34,6 +34,15 @@ BASIC_COMMANDS = [
     'CALL EXTV(A):IF A=1 THEN CALL REMOTE(0,"D+")',
     'CALL VIDEO(1)',
     'CALL PAN(1,2)',
+    'CALL REMOTE(0,"C+C-")',
+    'CALL LDRAW("FR2500SM")',
+    'CALL LDRAW("60SP"+CHR$(13))',
+    'CALL DEF UNIV(3,0)',
+    'CALL BLIND(0)',
+    'CALL LCOPY',
+    'CALL SCLOAD("A")',
+    'CALL SCSAVE("A")',
+    'CALL SYMBOL(0,0,"X")',
     'CALL LD',
 ]
 
@@ -54,6 +63,9 @@ EXPECTED_WIRE = (
     b"3AD\r"
     b"1DS\r"
     b"1VD\r"
+    b"120SP\r30SP\r"
+    b"FR2500SM\r"
+    b"60SP\r"
     b"PL\r"
 )
 
@@ -175,6 +187,7 @@ def verify_result(name: str, wire: bytes, screen: str) -> bool:
         ("CALL LDCFG(0) printed '1'", "1" in lines),
         ("CALL LDCFG(9) printed 'Invalid mode (0-2)'", any("Invalid mode (0-2)" in ln for ln in lines)),
         ("CALL UNKNOWN reported 'Syntax error'", any("Syntax error" in ln for ln in lines)),
+        ("No unexpected 'Syntax error' count (exactly 1)", sum("Syntax error" in ln for ln in lines) == 1),
         ("BASIC stayed responsive ('DONE_OK')", any("DONE_OK" in ln for ln in lines)),
     ]
     for label, passed in checks:
