@@ -1,0 +1,2 @@
+SDCC_ARGS="-mz80 --code-loc 0x4000 --no-std-crt0"
+TARGET_BIN_FILE="ldrom.rom"

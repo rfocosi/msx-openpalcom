@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""Headless openMSX end-to-end verification for ldrom.rom and ldctrl.bin."""
+
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+TARGET = ROOT / "target"
+
+# Expected Pioneer Level III RS-232C ASCII commands (CR-terminated)
+BASIC_COMMANDS = [
+    'CALL REMOTE(0,"P+")',
+    'CALL REMOTE(0,"P/")',
+    'CALL REMOTE(0,"P@")',
+    'CALL REMOTE(0,"S+")',
+    'CALL REMOTE(0,"S-")',
+    'CALL REMOTE(0,"M+")',
+    'CALL REMOTE(0,"M-")',
+    'CALL REMOTE(0,"F+")',
+    'CALL REMOTE(0,"F-")',
+    'CALL SEARCH(0,F,1500)',
+    'CALL SEARCH(0,C,3)',
+    'CALL SEARCH(0,"F",54000)',
+    '_SEARCH(12000)',
+    'CALL FRAME OFF',
+    'CALL CHAPTER(5, GOSUB 1000)',
+    'CALL IMPOSE',
+    'CALL IMPOSE OFF',
+    'CALL MUTE',
+    'CALL MUTE OFF',
+    'CALL EXTV(A):IF A=1 THEN CALL REMOTE(0,"D+")',
+    'CALL VIDEO(1)',
+    'CALL PAN(1,2)',
+    'CALL LD',
+]
+
+EXPECTED_WIRE = (
+    b"PL\rST\rRJ\r"
+    b"NF\rNR\r"
+    b"MF\rMR\r"
+    b"SF\rSR\r"
+    b"FR1500SE\r"
+    b"CH3SE\r"
+    b"FR54000SE\r"
+    b"FR12000SE\r"
+    b"0DS\r"
+    b"CH5SE\r"
+    b"1VD\r"
+    b"0VD\r"
+    b"0AD\r"
+    b"3AD\r"
+    b"1DS\r"
+    b"1VD\r"
+    b"PL\r"
+)
+
+
+def tcl_escape(s: str) -> str:
+    """Escape a string for a TCL double-quoted literal."""
+    return (
+        s.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("$", "\\$")
+        .replace("[", "\\[")
+        .replace("]", "\\]")
+    )
+
+
+def xml_escape(s: str) -> str:
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def run_openmsx_case(
+    name: str,
+    machine: str,
+    extra_args: list[str],
+    setup_cmds: list[str],
+    boot_wait_s: float = 8.0,
+) -> tuple[bytes, str]:
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        log_path = tmp_path / "printer.log"
+        scr_path = tmp_path / "screen.txt"
+
+        all_cmds = (
+            setup_cmds
+            + BASIC_COMMANDS
+            + [
+                "CALL LDCFG(0)",
+                "CALL LDCFG(9)",
+                "CALL UNKNOWN",
+                'PRINT "DONE_OK"',
+            ]
+        )
+
+        # Feed commands in chunks through MSX keyboard buffer (type_via_keybuf)
+        tcl_cmd_list = " ".join(f'"{tcl_escape(c)}"' for c in all_cmds)
+        tcl_prog = (
+            "proc run_steps {steps} {"
+            "  if {[llength $steps] == 0} {"
+            f'    set f [open "{scr_path}" w];'
+            "    puts $f [get_screen];"
+            "    close $f;"
+            "    unplug printerport;"
+            "    exit 0;"
+            "  };"
+            "  set cmd [lindex $steps 0];"
+            "  set rest [lrange $steps 1 end];"
+            '  type_via_keybuf "${cmd}\\r";'
+            "  after time 2.5 [list run_steps $rest];"
+            "}"
+        )
+
+        control_cmds = [
+            "set speed 9999",
+            "set throttle off",
+            f'set printerlogfilename "{log_path}"',
+            "plug printerport logger",
+            "set power on",
+            tcl_prog,
+            f"after time {boot_wait_s} [list run_steps [list {tcl_cmd_list}]]",
+        ]
+        stdin_payload = "".join(f"<command>{xml_escape(c)}</command>\n" for c in control_cmds)
+
+        env = os.environ.copy()
+        env["SDL_VIDEODRIVER"] = "dummy"
+        env["SDL_AUDIODRIVER"] = "dummy"
+
+        cmd = [
+            "openmsx",
+            "-machine",
+            machine,
+            *extra_args,
+            "-control",
+            "stdio",
+        ]
+        res = subprocess.run(
+            cmd,
+            input=stdin_payload,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        if res.returncode != 0 and not scr_path.exists():
+            raise RuntimeError(
+                f"[{name}] openMSX exited {res.returncode}\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
+            )
+        if 'result="nok"' in res.stdout:
+            raise RuntimeError(f"[{name}] openMSX command failed:\n{res.stdout}")
+
+        wire = log_path.read_bytes() if log_path.exists() else b""
+        screen = scr_path.read_text(encoding="utf-8", errors="replace") if scr_path.exists() else ""
+        if not screen:
+            print(f"  [WARN] Empty screen capture for {name}. STDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}")
+        return wire, screen
+
+
+def verify_result(name: str, wire: bytes, screen: str) -> bool:
+    ok = True
+    print(f"\n=== Verification: {name} ===")
+    if wire == EXPECTED_WIRE:
+        print(f"  [PASS] Wire log matches ({len(wire)} bytes): {wire!r}")
+    else:
+        print(f"  [FAIL] Wire log mismatch!")
+        print(f"    Expected ({len(EXPECTED_WIRE)}): {EXPECTED_WIRE!r}")
+        print(f"    Actual   ({len(wire)}): {wire!r}")
+        ok = False
+
+    lines = [ln.strip() for ln in screen.splitlines()]
+    checks = [
+        ("CALL LDCFG(0) printed '1'", "1" in lines),
+        ("CALL LDCFG(9) printed 'Invalid mode (0-2)'", any("Invalid mode (0-2)" in ln for ln in lines)),
+        ("CALL UNKNOWN reported 'Syntax error'", any("Syntax error" in ln for ln in lines)),
+        ("BASIC stayed responsive ('DONE_OK')", any("DONE_OK" in ln for ln in lines)),
+    ]
+    for label, passed in checks:
+        print(f"  [{'PASS' if passed else 'FAIL'}] {label}")
+        if not passed:
+            ok = False
+
+    if not ok:
+        print("  --- Captured screen ---")
+        print(screen)
+    return ok
+
+
+def main() -> int:
+    rom_path = TARGET / "ldrom.rom"
+    bin_path = TARGET / "ldctrl.bin"
+    if not rom_path.exists() or not bin_path.exists():
+        print("ERROR: Build target/ldrom.rom and target/ldctrl.bin first (`make all`).")
+        return 1
+
+    # 1. Verify binary headers & sizes
+    rom_bytes = rom_path.read_bytes()
+    bin_bytes = bin_path.read_bytes()
+    assert len(rom_bytes) == 16384, f"ldrom.rom size {len(rom_bytes)} != 16384"
+    assert rom_bytes[:2] == b"AB", f"ldrom.rom missing AB header: {rom_bytes[:2]!r}"
+    assert bin_bytes[0] == 0xFE, f"ldctrl.bin missing 0xFE header: {bin_bytes[0]:#x}"
+    b_start = int.from_bytes(bin_bytes[1:3], "little")
+    b_end = int.from_bytes(bin_bytes[3:5], "little")
+    assert len(bin_bytes) == (b_end - b_start + 1) + 7, "ldctrl.bin size mismatch vs header"
+    print(f"[PASS] Header check: ldrom.rom=16384B, ldctrl.bin={len(bin_bytes)}B (0x{b_start:04X}-0x{b_end:04X})")
+
+    # 2. Verify Cartridge ROM on MSX1
+    rom_wire, rom_screen = run_openmsx_case(
+        "ldrom.rom (Toshiba HX-10)",
+        "Toshiba_HX-10",
+        ["-carta", str(rom_path)],
+        [],
+        boot_wait_s=8.0,
+    )
+    ok_rom = verify_result("ldrom.rom", rom_wire, rom_screen)
+
+    # 3. Verify RAM BIN on MSX2 Disk-BASIC (with double BLOAD for idempotency)
+    bin_wire, bin_screen = run_openmsx_case(
+        "ldctrl.bin (Yamaha YIS-805-128R2)",
+        "Yamaha_YIS-805-128R2",
+        ["-diska", str(TARGET)],
+        [
+            "CLEAR 200,&HBFFF",
+            'BLOAD"LDCTRL.BIN",R',
+            'BLOAD"LDCTRL.BIN",R',
+        ],
+        boot_wait_s=12.0,
+    )
+    ok_bin = verify_result("ldctrl.bin", bin_wire, bin_screen)
+
+    if ok_rom and ok_bin and rom_wire == bin_wire:
+        print("\n[PASS] Byte-for-byte identical wire output between ldrom.rom and ldctrl.bin!")
+        return 0
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

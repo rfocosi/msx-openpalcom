@@ -1,45 +1,122 @@
-1. MSX envia byte via porta paralela para microcontrolador.
-2. Arduino interpreta e envia comandos por RS-232 ao LD.
-3. Permite comando serial com interface paralela.
+# MSX LaserDisc Controller (`LD_ROM`)
 
-Posso fornecer:
-- Diagrama de ligação
-- Código para MSX (`OUT` por endereço)
-- Código Arduino (`Serial.write`)
+MSX-BASIC extension implementing **Pioneer PX-7 P-BASIC `CALL` / `_` LaserDisc commands** and emitting standard **Pioneer Level III RS-232C ASCII commands** (CR-terminated, `0x0D`) over either the MSX parallel printer port or an MSX RS-232C (Intel 8251) interface.
 
----
+Builds two targets from a single shared core (`src/ldctrl_core.inc`):
 
-## 📁 Estrutura de Arquivos Recomendada
-
-```
-/game
- ├── main.bas          # Código principal em MSX-BASIC
- ├── scenes.ldmap      # Script de mapeamento de cenas/vídeos
- ├── assets/           # Sprites e overlays (SC5/SC8)
- └── docs/             # Documentação e roteiro
-```
+- **`target/ldrom.rom`** — 16 KB MSX Cartridge ROM (`0x4000`–`0x7FFF`) with standard `"AB"` header, native `STATEMENT` handler, and `SLTWRK` per-slot RAM workspace.
+- **`target/ldctrl.bin`** — MSX `BLOAD ...,R` RAM-resident binary (`0xC000`) hooking `H.GONE` (`0xFF43`) to intercept both `CALL` (`0xCA`) and `_` (`0x5F`) statements. Safe to reload (idempotent hook installation; preserves state across re-`BLOAD`).
 
 ---
 
-## 📖 Exemplo de Roteiro de Cena
+## Building
 
-```txt
-# Cena de abertura
-SE 12000
-WAIT 500
-PLAY
-WAITVID
+Requires Docker with the `rfocosi/msx-sdcc-toolchain:latest` image (which provides `sdasm` / `sdasz80` / `sdcc` / `objcopy`).
 
-# Decisão do jogador
-STILL
-OVERLAY ON
-MOSTRAR_MENU()
+```bash
+make all     # Builds target/ldrom.rom and target/ldctrl.bin
+make rom     # Builds target/ldrom.rom only
+make bin     # Builds target/ldctrl.bin only
+make test    # Builds both and runs headless openMSX verification
+make clean   # Removes build/* and target/*
 ```
 
 ---
 
-## 📚 Referência de Modelos LD Compatíveis
+## Usage
 
-- Pioneer LD-V2000 / LD-V4200 / LD-V4300D / LD-V8000
-- Philips 22AV777
-- Sony LDP-1500 (varia)
+### Option 1: Cartridge ROM (`target/ldrom.rom`)
+
+Load directly into a cartridge slot (no RAM reservation required):
+
+```bash
+openmsx -carta target/ldrom.rom
+```
+
+### Option 2: RAM Binary (`target/ldctrl.bin`)
+
+Reserve high RAM below `0xC000` before loading from disk:
+
+```basic
+CLEAR 200,&HBFFF
+BLOAD "LDCTRL.BIN",R
+```
+
+Both formats expose the exact same `CALL` / `_` commands (`_SEARCH(12000)` is equivalent to `CALL SEARCH(12000)`).
+
+---
+
+## Supported Commands
+
+All emitted strings are terminated with Carriage Return (`\r` / `0x0D`).
+
+| MSX-BASIC Command | Wire Output | Description |
+| :--- | :--- | :--- |
+| `CALL REMOTE(dev, "P+")` / `"P"` | `PL\r` | Play (device `0`–`15`) |
+| `CALL REMOTE(dev, "P/")` / `"S"` | `ST\r` | Still / Pause |
+| `CALL REMOTE(dev, "P@")` | `RJ\r` | Reject / Stop |
+| `CALL REMOTE(dev, "S+")` / `"S-"` | `NF\r` / `NR\r` | Scan forward / reverse |
+| `CALL REMOTE(dev, "M+")` / `"M-"` | `MF\r` / `MR\r` | Multi-speed forward / reverse |
+| `CALL REMOTE(dev, "F+")` / `"F-"` | `SF\r` / `SR\r` | Step forward / reverse |
+| `CALL REMOTE(dev, "D+")` / `"D-"` | `1DS\r` / `0DS\r` | Frame/chapter display on / off |
+| `CALL REMOTE(dev, "A+")` / `"A-"` | `3AD\r` / `0AD\r` | Audio stereo / mute |
+| `CALL REMOTE(dev, "W")` | *(no-op)* | Wait / sync marker |
+| `CALL SEARCH(type, F, n)` or `CALL SEARCH(type, "F", n)` | `FR<n>SE\r` | Search to frame `n` (`0`–`65535`) |
+| `CALL SEARCH(type, C, n)` or `CALL SEARCH(type, "C", n)` | `CH<n>SE\r` | Search to chapter `n` (`0`–`65535`) |
+| `CALL SEARCH(n)` | `FR<n>SE\r` | Shorthand search to frame `n` |
+| `CALL FRAME(n)` | `FR<n>SE\r` | Search to frame `n` |
+| `CALL FRAME` / `CALL FRAME OFF` | `1DS\r` / `0DS\r` | Frame display on / off |
+| `CALL CHAPTER(n[, ...])` | `CH<n>SE\r` | Search to chapter `n` (skips extra PX-7 args like `, GOSUB`) |
+| `CALL CHAPTER` / `CALL CHAPTER OFF` | *(no-op)* | Safe PX-7 compatibility stub |
+| `CALL IMPOSE` / `CALL IMPOSE(n)` / `CALL IMPOSE OFF` | `1VD\r` / `0VD\r` | Superimpose/video on (`!=0`) or off (`0`) |
+| `CALL MUTE` / `CALL MUTE ON` / `CALL MUTE OFF` | `0AD\r` / `3AD\r` | Mute audio / restore stereo audio |
+| `CALL MUTE(n)` | `3AD`/`0AD`/`2AD`/`1AD` | `0`=stereo, `1`=mute, `2`=R, `3`=L |
+| `CALL EXTV(var)` | *(sets `var = 1`)* | Reports external video present (int, single, or double var) |
+| `CALL VIDEO` / `CALL VIDEO(n[, ...])` | `1VD\r` / `0VD\r` | Video control (`0`=off, `!=0`=on) |
+| `CALL PAN(...)` | *(no-op)* | Safe PX-7 compatibility stub |
+| `CALL LD` | `PL\r` | Start disc playback |
+| `CALL LDCFG(0)` | *(prints `1` or `2`)* | Print active transport via BIOS `CHPUT` (`0x00A2`) |
+| `CALL LDCFG(1)` | *(selects mode 1)* | Parallel printer port via BIOS `LPTOUT` (`0x00A5`) (default) |
+| `CALL LDCFG(2)` | *(selects mode 2)* | MSX RS-232C (Intel 8251 @ `0x80`/`0x81`, 4800 8N1) |
+
+Unrecognized `CALL` / `_` names chain cleanly back to MSX-BASIC (other cartridge ROMs or `Syntax error`).
+
+---
+
+## Hardware Notes
+
+- **Mode 1 (Parallel Printer Port, default):** Uses MSX BIOS `LPTOUT` (`0x00A5`), which writes the data byte to port `0x91`, polls `BUSY` on port `0x90`, and pulses `/STROBE`. Works directly with a Centronics-to-Arduino RS-232 bridge and openMSX `printerport logger`.
+- **Mode 2 (MSX RS-232C):** Configures the standard MSX Intel 8253 PIT (ports `0x86`/`0x87`, divisor `24` for 4800 baud) and Intel 8251 USART (ports `0x80`/`0x81`, 8N1). Uses a bounded `TxRDY` (bit 0) poll timeout so missing RS-232C hardware will not hang the machine.
+
+---
+
+## Compatible Pioneer Players
+
+- Pioneer LD-V4200 / LD-V4300D / LD-V8000 (native Level III RS-232C)
+- Pioneer LD-700 / LD-1100 / LD-V2000 (via Arduino parallel-to-player bridge)
+- Philips 22AV777 / Sony LDP-1500 (adapter protocol translation required)
+
+---
+
+## Verification
+
+`test/verify_openmsx.py` runs headless openMSX (with `printerport logger`) against both `target/ldrom.rom` (Toshiba HX-10, MSX1) and `target/ldctrl.bin` (Yamaha YIS-805-128R2, MSX2 + Disk-BASIC, loaded twice to verify idempotency), asserting:
+
+- Binary headers and sizes (`16384` bytes for `.rom`, exact `0xFE` span for `.bin`)
+- Exact byte-for-byte 99-byte Pioneer RS-232C command log across both targets
+- `CALL EXTV(A)` sets `A = 1`, `CALL LDCFG(0)` prints `1`, `CALL LDCFG(9)` prints `Invalid mode (0-2)`, `CALL UNKNOWN` reports `Syntax error`, and BASIC remains responsive
+
+---
+
+## Project Layout
+
+```
+Makefile                # Build and test targets
+src/
+  ldctrl_core.inc       # Shared P-BASIC parser, translator, and I/O routines
+  ldrom.asm / .params   # 16 KB MSX cartridge ROM wrapper
+  ldctrl.asm / .params  # H.GONE RAM binary wrapper (BLOAD ...,R)
+test/
+  verify_openmsx.py     # Headless openMSX end-to-end test suite
+archive/                # Legacy prototypes and LDCTRL_legacy.ASM
+```
