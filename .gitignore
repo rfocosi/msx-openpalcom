@@ -1,6 +1,38 @@
+# Build outputs & MSX binaries
 target/
 build/
-*.log
-*.tcl
 *.bin
 *.BIN
+*.rom
+*.ROM
+*.rel
+*.ihx
+*.lst
+*.map
+*.sym
+*.lk
+*.noi
+
+# openMSX & logs
+*.log
+*.tcl
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# LaserDisc media files
+*.mp4
+*.mkv
+*.ogv
+*.m2v
+*.webm
+*.avi
+
+# OS / editor temp files
+.DS_Store
+*.swp
+*~

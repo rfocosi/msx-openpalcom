@@ -13,6 +13,7 @@ bin:
 
 test: all
 	python3 test/verify_openmsx.py
+	python3 -m unittest discover -s test -p 'test_*.py' -v
 
 clean:
 	rm -f build/* target/*

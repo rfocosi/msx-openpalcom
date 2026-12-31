@@ -29,10 +29,14 @@ BASIC_COMMANDS = [
     'CALL CHAPTER(5, GOSUB 1000)',
     'CALL IMPOSE',
     'CALL IMPOSE OFF',
+    'CALL IMPOSE(0)',
+    'CALL IMPOSE(1)',
+    'CALL IMPOSE(2)',
     'CALL MUTE',
     'CALL MUTE OFF',
     'CALL EXTV(A):IF A=1 THEN CALL REMOTE(0,"D+")',
     'CALL VIDEO(1)',
+    'CALL VIDEO(2)',
     'CALL PAN(1,2)',
     'CALL REMOTE(0,"C+C-")',
     'CALL LDRAW("FR2500SM")',
@@ -59,10 +63,12 @@ EXPECTED_WIRE = (
     b"CH5SE\r"
     b"1VD\r"
     b"0VD\r"
+    b"0VD\r1VD\r2VD\r"
     b"0AD\r"
     b"3AD\r"
     b"1DS\r"
     b"1VD\r"
+    b"2VD\r"
     b"120SP\r30SP\r"
     b"FR2500SM\r"
     b"60SP\r"

@@ -85,11 +85,11 @@ Covers all 18 Pioneer PX-7 P-BASIC commands (core LaserDisc commands active, PX-
 | `CALL FRAME` / `CALL FRAME OFF` | `1DS\r` / `0DS\r` | Frame display on / off |
 | `CALL CHAPTER(n[, ...])` | `CH<n>SE\r` | Search to chapter `n` (skips extra PX-7 args like `, GOSUB`) |
 | `CALL CHAPTER` / `CALL CHAPTER OFF` | *(no-op)* | Safe PX-7 compatibility stub |
-| `CALL IMPOSE` / `CALL IMPOSE(n)` / `CALL IMPOSE OFF` | `1VD\r` / `0VD\r` | Superimpose/video on (`!=0`) or off (`0`) |
+| `CALL IMPOSE` / `CALL IMPOSE(n)` / `CALL IMPOSE OFF` | `0VD\r` / `1VD\r` / `2VD\r` | `0`/OFF=MSX only, `1`/bare=superimpose, `2`=LD only |
 | `CALL MUTE` / `CALL MUTE ON` / `CALL MUTE OFF` | `0AD\r` / `3AD\r` | Mute audio / restore stereo audio |
 | `CALL MUTE(n)` | `3AD`/`0AD`/`2AD`/`1AD` | `0`=stereo, `1`=mute, `2`=R, `3`=L |
 | `CALL EXTV(var)` | *(sets `var = 1`)* | Reports external video present (int, single, or double var) |
-| `CALL VIDEO` / `CALL VIDEO(n[, ...])` | `1VD\r` / `0VD\r` | Video control (`0`=off, `!=0`=on) |
+| `CALL VIDEO` / `CALL VIDEO(n[, ...])` | `0VD\r` / `1VD\r` / `2VD\r` | `0`=MSX only, `1`/bare=superimpose, `2`=LD only |
 | `CALL LD` | `PL\r` | Start disc playback |
 | `CALL LDRAW("<cmd>")` | `<cmd>\r` | Raw Pioneer Level III RS-232C pass-through (appends `\r` if omitted) |
 | `CALL LDCFG(0)` | *(prints `1` or `2`)* | Print active transport via BIOS `CHPUT` (`0x00A2`) |

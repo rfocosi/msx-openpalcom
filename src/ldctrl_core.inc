@@ -369,6 +369,7 @@ CMD_CHAPTER_OFF:
         ret                     ; Safe no-op
 
 ; CALL IMPOSE  |  CALL IMPOSE(<mode>)
+; Modes: 0 -> MSX only (0VD), 1 -> superimpose (1VD), 2+ -> LD only (2VD)
 CMD_IMPOSE:
         cp      #'('
         jr      nz, 20$         ; Bare CALL IMPOSE -> 1VD\r
@@ -379,6 +380,13 @@ CMD_IMPOSE:
         pop     af
         or      a
         jr      z, CMD_IMPOSE_OFF
+        cp      #1
+        jr      z, 20$
+        push    hl
+        ld      hl, #STR_2VD_CR
+        call    SEND_STR
+        pop     hl
+        ret
 20$:
         push    hl
         ld      hl, #STR_1VD_CR
@@ -487,6 +495,7 @@ CMD_EXTV:
         ret
 
 ; CALL VIDEO  |  CALL VIDEO(<mode>[, ...])
+; Modes: 0 -> MSX only (0VD), 1 -> superimpose (1VD), 2+ -> LD only (2VD)
 CMD_VIDEO:
         cp      #'('
         jr      nz, 20$         ; Bare CALL VIDEO -> 1VD\r
@@ -503,9 +512,17 @@ CMD_VIDEO:
 15$:
         pop     af
         or      a
-        jr      nz, 20$
+        jr      nz, 18$
         push    hl
         ld      hl, #STR_0VD_CR
+        call    SEND_STR
+        pop     hl
+        ret
+18$:
+        cp      #1
+        jr      z, 20$
+        push    hl
+        ld      hl, #STR_2VD_CR
         call    SEND_STR
         pop     hl
         ret
@@ -1169,6 +1186,8 @@ STR_1DS_CR:     .ascii  "1DS"
 STR_0VD_CR:     .ascii  "0VD"
                 .db     0x0D, 0
 STR_1VD_CR:     .ascii  "1VD"
+                .db     0x0D, 0
+STR_2VD_CR:     .ascii  "2VD"
                 .db     0x0D, 0
 STR_0AD_CR:     .ascii  "0AD"
                 .db     0x0D, 0

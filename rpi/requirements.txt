@@ -1,0 +1,7 @@
+pyserial>=3.5
+
+# System packages on Raspberry Pi OS / Debian / Ubuntu:
+#   sudo apt install python3-gi gir1.2-gstreamer-1.0 \
+#       gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+#       gstreamer1.0-plugins-bad gstreamer1.0-gl gstreamer1.0-libav \
+#       mpv ffmpeg
