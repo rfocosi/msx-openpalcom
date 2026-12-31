@@ -49,6 +49,7 @@ def _build_backend(args: argparse.Namespace):
             use_gl=not args.no_gl,
             video_sink=args.video_sink,
             audio_sink=args.audio_sink,
+            cas_audio_sink=args.cas_audio_sink,
         )
 
     raise SystemExit(f"Unknown backend: {args.backend}")
@@ -102,6 +103,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--no-gl", action="store_true", help="Use CPU GStreamer compositor")
     p.add_argument("--video-sink", help="Override GStreamer video sink (e.g. waylandsink, fakesink)")
     p.add_argument("--audio-sink", help="Override GStreamer audio sink (e.g. autoaudiosink, fakesink)")
+    p.add_argument(
+        "--cas-audio-sink",
+        help="Optional GStreamer sink receiving raw Right-channel FSK audio for MSX CMT EAR (e.g. 'alsasink device=plughw:1,0')",
+    )
     p.add_argument("--verbose", "-v", action="store_true", help="Enable debug logging")
     return p.parse_args(argv)
 

@@ -37,6 +37,7 @@ class TestProtocol(unittest.TestCase):
     def test_parse_all_pioneer_commands(self) -> None:
         cases = {
             "PL": LDCommand("PL", raw="PL"),
+            "LD": LDCommand("LD", raw="LD"),
             "st": LDCommand("ST", raw="ST"),
             "PA": LDCommand("PA", raw="PA"),
             "RJ": LDCommand("RJ", raw="RJ"),
@@ -122,6 +123,20 @@ class TestController(unittest.TestCase):
         self.assertEqual(ctrl.handle_line("RJ"), "R\r")
         self.assertTrue(be.parked)
         self.assertEqual(ctrl.handle_line("?P"), "P01\r")
+
+    def test_ld_command_cues_start_and_mutes_right_channel_on_tv(self) -> None:
+        be = DryRunBackend()
+        ctrl = LDController(be)
+        ctrl.handle_line("FR500SE")
+        ctrl.handle_line("FR900SM")
+
+        self.assertEqual(ctrl.handle_line("LD"), "R\r")
+        self.assertEqual(ctrl.state, "PLAY")
+        self.assertEqual(ctrl.audio_mode, 1)  # Left-only on TV (Right is FSK data)
+        self.assertEqual(be.audio_mode, 1)
+        self.assertEqual(be.current_frame, 0)
+        self.assertTrue(be.playing)
+        self.assertIsNone(ctrl.stop_marker)
 
     def test_stop_marker_triggers_pause_and_ack(self) -> None:
         acks: list[str] = []
@@ -264,6 +279,8 @@ class TestGStreamerCompositor(unittest.TestCase):
                     "lavfi",
                     "-i",
                     "sine=frequency=440:duration=2",
+                    "-ac",
+                    "2",
                     "-c:v",
                     "libvpx",
                     "-g",
@@ -288,6 +305,7 @@ class TestGStreamerCompositor(unittest.TestCase):
                 use_gl=False,
                 video_sink="fakesink",
                 audio_sink="fakesink",
+                cas_audio_sink="fakesink",
             )
             be.start()
             try:

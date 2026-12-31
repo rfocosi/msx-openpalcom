@@ -64,6 +64,7 @@ class GStreamerCompositorBackend(LDPlayerBackend):
         use_gl: bool = True,
         video_sink: str | None = None,
         audio_sink: str | None = None,
+        cas_audio_sink: str | None = None,
     ) -> None:
         self.video_path = str(video_path)
         self.capture = capture
@@ -75,6 +76,7 @@ class GStreamerCompositorBackend(LDPlayerBackend):
         self.use_gl = use_gl
         self.video_sink_name = video_sink or ("glimagesink" if use_gl else "autovideosink")
         self.audio_sink_name = audio_sink or "autoaudiosink"
+        self.cas_audio_sink_name = cas_audio_sink
 
         self.errors: list[str] = []
         self._lock = threading.Lock()
@@ -153,6 +155,13 @@ class GStreamerCompositorBackend(LDPlayerBackend):
             raise RuntimeError(f"GStreamer element '{factory}' is not available")
         return el
 
+    def _make_sink(self, Gst, spec: str, name: str):
+        if any(ch.isspace() for ch in spec):
+            el = Gst.parse_bin_from_description(spec, True)
+            el.set_name(name)
+            return el
+        return self._make(Gst, spec, name)
+
     def _build_ld_pipeline(self, Gst) -> None:
         pipe = Gst.Pipeline.new("ld_player")
         src = self._make(Gst, "filesrc", "ld_filesrc")
@@ -185,9 +194,9 @@ class GStreamerCompositorBackend(LDPlayerBackend):
         aconv = self._make(Gst, "audioconvert", "ld_aconv")
         pan = self._make(Gst, "audiopanorama", "ld_pan")
         vol = self._make(Gst, "volume", "ld_vol")
-        asink = self._make(Gst, self.audio_sink_name, "ld_asink")
+        asink = self._make_sink(Gst, self.audio_sink_name, "ld_asink")
 
-        for el in (src, dec, vq, vconv, vscale, vcaps, osd, sink, aq, aconv, pan, vol, asink):
+        for el in (src, dec, vq, vconv, vscale, vcaps, osd, sink, aq, aconv):
             pipe.add(el)
 
         src.link(dec)
@@ -198,9 +207,77 @@ class GStreamerCompositorBackend(LDPlayerBackend):
         osd.link(sink)
 
         aq.link(aconv)
-        aconv.link(pan)
-        pan.link(vol)
-        vol.link(asink)
+
+        if self.cas_audio_sink_name:
+            # Split stereo audio: TV gets pan/volume-controlled mix;
+            # MSX cassette EAR gets raw, unmuted, unmodified Right channel (src_1).
+            acaps = self._make(Gst, "capsfilter", "ld_acaps")
+            acaps.set_property("caps", Gst.Caps.from_string("audio/x-raw,channels=2"))
+            atee = self._make(Gst, "tee", "ld_atee")
+            tv_q = self._make(Gst, "queue", "ld_tv_q")
+            cas_q = self._make(Gst, "queue", "ld_cas_q")
+            deint = self._make(Gst, "deinterleave", "ld_deint")
+            left_q = self._make(Gst, "queue", "ld_left_q")
+            left_sink = self._make(Gst, "fakesink", "ld_left_sink")
+            left_sink.set_property("sync", False)
+            left_sink.set_property("async", False)
+            right_q = self._make(Gst, "queue", "ld_right_q")
+            right_conv = self._make(Gst, "audioconvert", "ld_right_conv")
+            right_resamp = self._make(Gst, "audioresample", "ld_right_resamp")
+            cas_sink = self._make_sink(Gst, self.cas_audio_sink_name, "ld_cas_sink")
+
+            for el in (
+                acaps,
+                atee,
+                tv_q,
+                pan,
+                vol,
+                asink,
+                cas_q,
+                deint,
+                left_q,
+                left_sink,
+                right_q,
+                right_conv,
+                right_resamp,
+                cas_sink,
+            ):
+                pipe.add(el)
+
+            aconv.link(acaps)
+            acaps.link(atee)
+
+            atee.link(tv_q)
+            tv_q.link(pan)
+            pan.link(vol)
+            vol.link(asink)
+
+            atee.link(cas_q)
+            cas_q.link(deint)
+
+            left_q.link(left_sink)
+            right_q.link(right_conv)
+            right_conv.link(right_resamp)
+            right_resamp.link(cas_sink)
+
+            def on_deint_pad(_deint, pad):
+                pad_name = pad.get_name()
+                if pad_name == "src_0":
+                    target = left_q.get_static_pad("sink")
+                elif pad_name == "src_1":
+                    target = right_q.get_static_pad("sink")
+                else:
+                    return
+                if target and not target.is_linked():
+                    pad.link(target)
+
+            deint.connect("pad-added", on_deint_pad)
+        else:
+            for el in (pan, vol, asink):
+                pipe.add(el)
+            aconv.link(pan)
+            pan.link(vol)
+            vol.link(asink)
 
         def on_pad_added(_decodebin, pad):
             caps = pad.get_current_caps() or pad.query_caps(None)
@@ -246,7 +323,7 @@ class GStreamerCompositorBackend(LDPlayerBackend):
             mix.set_property("background", "black")
             ld_up = self._make(Gst, "glupload", "ld_glup")
             ld_cc = self._make(Gst, "glcolorconvert", "ld_glcc")
-            vsink = self._make(Gst, self.video_sink_name, "vsink")
+            vsink = self._make_sink(Gst, self.video_sink_name, "vsink")
             for el in (ld_up, ld_cc, mix, vsink):
                 pipe.add(el)
             ld_q.link(ld_up)
@@ -260,7 +337,7 @@ class GStreamerCompositorBackend(LDPlayerBackend):
             mix = self._make(Gst, "compositor", "mix")
             mix.set_property("background", "black")
             vconv_out = self._make(Gst, "videoconvert", "out_vconv")
-            vsink = self._make(Gst, self.video_sink_name, "vsink")
+            vsink = self._make_sink(Gst, self.video_sink_name, "vsink")
             for el in (mix, vconv_out, vsink):
                 pipe.add(el)
             ld_pad = _request_pad(mix, "sink_%u")

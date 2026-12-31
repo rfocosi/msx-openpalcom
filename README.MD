@@ -90,7 +90,9 @@ Covers all 18 Pioneer PX-7 P-BASIC commands (core LaserDisc commands active, PX-
 | `CALL MUTE(n)` | `3AD`/`0AD`/`2AD`/`1AD` | `0`=stereo, `1`=mute, `2`=R, `3`=L |
 | `CALL EXTV(var)` | *(sets `var = 1`)* | Reports external video present (int, single, or double var) |
 | `CALL VIDEO` / `CALL VIDEO(n[, ...])` | `0VD\r` / `1VD\r` / `2VD\r` | `0`=MSX only, `1`/bare=superimpose, `2`=LD only |
-| `CALL LD` | `PL\r` | Start disc playback |
+| `CALL LD` / `CALL LD(1)` | `LD\r` | Start disc from frame 0, mute Right FSK channel on TV, and queue `RUN"CAS:"` to load `.BAS` from LD audio |
+| `CALL LD(2)` | `LD\r` | Start disc from frame 0 and queue `BLOAD"CAS:",R` to load binary from LD audio |
+| `CALL LD(0)` | `PL\r` | Play only (without cassette boot) |
 | `CALL LDRAW("<cmd>")` | `<cmd>\r` | Raw Pioneer Level III RS-232C pass-through (appends `\r` if omitted) |
 | `CALL LDCFG(0)` | *(prints `1` or `2`)* | Print active transport via BIOS `CHPUT` (`0x00A2`) |
 | `CALL LDCFG(1)` | *(selects mode 1)* | Parallel printer port via BIOS `LPTOUT` (`0x00A5`) (default) |

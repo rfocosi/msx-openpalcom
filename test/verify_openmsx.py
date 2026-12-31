@@ -47,7 +47,7 @@ BASIC_COMMANDS = [
     'CALL SCLOAD("A")',
     'CALL SCSAVE("A")',
     'CALL SYMBOL(0,0,"X")',
-    'CALL LD',
+    'CALL LD(0)',
 ]
 
 EXPECTED_WIRE = (
@@ -207,6 +207,98 @@ def verify_result(name: str, wire: bytes, screen: str) -> bool:
     return ok
 
 
+CAS_HEADER = bytes.fromhex("1FA6DEBACC137D74")
+
+
+def build_ascii_cas(bas_source: str, name: str = "LDTEST") -> bytes:
+    """Build a valid single-block MSX ASCII BASIC .cas tape image."""
+    name_bytes = name.encode("ascii")[:6].ljust(6, b" ")
+    payload = bas_source.replace("\n", "\r\n").encode("ascii") + b"\x1a"
+    pad = (-len(payload)) % 256
+    data_block = payload + (b"\x00" * pad)
+    return CAS_HEADER + (b"\xEA" * 10) + name_bytes + CAS_HEADER + data_block
+
+
+def run_cas_boot_case(
+    name: str,
+    machine: str,
+    extra_args: list[str],
+    setup_cmds: list[str],
+    boot_wait_s: float = 8.0,
+) -> tuple[bytes, str]:
+    """End-to-end test: CALL LD emits LD\\r, queues RUN\"CAS:\", loads & runs .BAS from tape."""
+    bas = '10 CALL REMOTE(0,"P+")\n20 CALL SEARCH(0,F,777)\n'
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        log_path = tmp_path / "printer.log"
+        scr_path = tmp_path / "screen.txt"
+        cas_path = tmp_path / "ldtest.cas"
+        cas_path.write_bytes(build_ascii_cas(bas))
+
+        all_cmds = setup_cmds + ["CALL LD"]
+        tcl_cmd_list = " ".join(f'"{tcl_escape(c)}"' for c in all_cmds)
+        tcl_prog = (
+            "proc run_steps {steps} {"
+            "  if {[llength $steps] == 0} {"
+            f'    set f [open "{scr_path}" w];'
+            "    puts $f [get_screen];"
+            "    close $f;"
+            "    unplug printerport;"
+            "    exit 0;"
+            "  };"
+            "  set cmd [lindex $steps 0];"
+            "  set rest [lrange $steps 1 end];"
+            '  type_via_keybuf "${cmd}\\r";'
+            "  set delay [expr {[llength $rest] == 0 ? 12.0 : 2.5}];"
+            "  after time $delay [list run_steps $rest];"
+            "}"
+        )
+
+        control_cmds = [
+            "set speed 9999",
+            "set throttle off",
+            f'set printerlogfilename "{log_path}"',
+            "plug printerport logger",
+            f'cassetteplayer insert "{cas_path}"',
+            "cassetteplayer rewind",
+            "set power on",
+            tcl_prog,
+            f"after time {boot_wait_s} [list run_steps [list {tcl_cmd_list}]]",
+        ]
+        stdin_payload = "".join(f"<command>{xml_escape(c)}</command>\n" for c in control_cmds)
+
+        env = os.environ.copy()
+        env["SDL_VIDEODRIVER"] = "dummy"
+        env["SDL_AUDIODRIVER"] = "dummy"
+
+        cmd = [
+            "openmsx",
+            "-machine",
+            machine,
+            *extra_args,
+            "-control",
+            "stdio",
+        ]
+        res = subprocess.run(
+            cmd,
+            input=stdin_payload,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        if res.returncode != 0 and not scr_path.exists():
+            raise RuntimeError(
+                f"[{name}] openMSX exited {res.returncode}\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
+            )
+        if 'result="nok"' in res.stdout:
+            raise RuntimeError(f"[{name}] openMSX command failed:\n{res.stdout}")
+
+        wire = log_path.read_bytes() if log_path.exists() else b""
+        screen = scr_path.read_text(encoding="utf-8", errors="replace") if scr_path.exists() else ""
+        return wire, screen
+
+
 def main() -> int:
     rom_path = TARGET / "ldrom.rom"
     bin_path = TARGET / "ldctrl.bin"
@@ -249,8 +341,39 @@ def main() -> int:
     )
     ok_bin = verify_result("ldctrl.bin", bin_wire, bin_screen)
 
-    if ok_rom and ok_bin and rom_wire == bin_wire:
-        print("\n[PASS] Byte-for-byte identical wire output between ldrom.rom and ldctrl.bin!")
+    # 4. Verify end-to-end CALL LD cassette boot on both ROM and BIN
+    expected_cas_wire = b"LD\rPL\rFR777SE\r"
+    rom_cas_wire, rom_cas_scr = run_cas_boot_case(
+        "ldrom.rom CALL LD cassette boot",
+        "Toshiba_HX-10",
+        ["-carta", str(rom_path)],
+        [],
+        boot_wait_s=8.0,
+    )
+    ok_rom_cas = rom_cas_wire == expected_cas_wire
+    print(f"\n=== Cassette Boot: ldrom.rom ===")
+    print(f"  [{'PASS' if ok_rom_cas else 'FAIL'}] wire={rom_cas_wire!r} (expected {expected_cas_wire!r})")
+    if not ok_rom_cas:
+        print(rom_cas_scr)
+
+    bin_cas_wire, bin_cas_scr = run_cas_boot_case(
+        "ldctrl.bin CALL LD cassette boot",
+        "Yamaha_YIS-805-128R2",
+        ["-diska", str(TARGET)],
+        [
+            "CLEAR 200,&HBFFF",
+            'BLOAD"LDCTRL.BIN",R',
+        ],
+        boot_wait_s=12.0,
+    )
+    ok_bin_cas = bin_cas_wire == expected_cas_wire
+    print(f"\n=== Cassette Boot: ldctrl.bin ===")
+    print(f"  [{'PASS' if ok_bin_cas else 'FAIL'}] wire={bin_cas_wire!r} (expected {expected_cas_wire!r})")
+    if not ok_bin_cas:
+        print(bin_cas_scr)
+
+    if ok_rom and ok_bin and ok_rom_cas and ok_bin_cas and rom_wire == bin_wire:
+        print("\n[PASS] Byte-for-byte identical wire output & CALL LD cassette boot on both targets!")
         return 0
     return 1
 

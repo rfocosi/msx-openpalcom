@@ -14,6 +14,7 @@ _NUM_PREFIX_RE = re.compile(r"^(\d+)(SP|AD|DS|VD|SE|SM|PL)$")
 # Bare 2-letter mnemonics
 _BARE_MNEMONICS = {
     "PL",
+    "LD",
     "ST",
     "PA",
     "RJ",

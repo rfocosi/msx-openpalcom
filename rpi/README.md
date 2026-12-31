@@ -39,15 +39,28 @@ sudo apt update && sudo apt install -y \
 
 CAV LaserDisc games perform frequent `FR<n>SE` seeks. Re-encoding with a short keyframe interval (or all-intra for instant seeks) makes seeking snappy on Pi 4/5:
 
-```bash
-# Balanced size & fast seeking (keyframe every 0.5s)
-ffmpeg -i laserdisc_capture.mkv -c:v libx264 -preset fast -g 15 -keyint_min 15 \
-  -pix_fmt yuv420p -c:a aac -b:a 192k ld_fast.mp4
+> **Important (Palcom FSK Data Track):** Many MSX LaserDisc games encode the `.BAS` / `.BIN` program as 1200/2400-baud cassette FSK audio tones on the **Right analog audio channel**. Never downmix to mono or use lossy audio codecs (like AAC) on discs that contain a cassette data track — always preserve stereo audio losslessly (`-c:a copy`, `-c:a flac`, or `-c:a pcm_s16le` in MKV).
 
-# Instant single-frame seeking (larger file, all I-frames)
+```bash
+# Lossless stereo audio + fast seeking (recommended for Palcom discs with .BAS/.BIN data track)
+ffmpeg -i laserdisc_capture.mkv -c:v libx264 -preset fast -g 15 -keyint_min 15 \
+  -pix_fmt yuv420p -c:a flac ld_fast.mkv
+
+# Instant single-frame seeking (larger file, all I-frames + lossless stereo)
 ffmpeg -i laserdisc_capture.mkv -c:v libx264 -preset ultrafast -g 1 \
-  -pix_fmt yuv420p -c:a aac -b:a 192k ld_allintra.mp4
+  -pix_fmt yuv420p -c:a flac ld_allintra.mkv
 ```
+
+---
+
+## Cassette FSK Audio Link (`CALL LD` / `.BAS` Boot)
+
+When `--cas-audio-sink` is provided, `GStreamerCompositorBackend` splits the LaserDisc's stereo audio via `tee` + `deinterleave`:
+
+- **HDMI / TV (`--audio-sink`):** receives the normal `audiopanorama` / `volume`-controlled mix. On `LD\r`, the controller switches TV audio to Left-only (`1AD`) so the FSK data screech isn't audible on the TV.
+- **MSX Cassette `EAR` (`--cas-audio-sink`):** always receives the **raw, unmuted, unmodified Right channel** FSK audio stream (supporting both initial `CALL LD` boot and mid-game `CLOAD` / `BLOAD "CAS:"` loads).
+
+Connect the Right channel of your Raspberry Pi audio output (e.g. a dedicated USB audio adapter or 3.5mm jack) to the MSX cassette `EAR` input pin (common ground).
 
 Optional `chapters.json` mapping Pioneer chapter numbers to start frames:
 
@@ -67,9 +80,10 @@ Optional `chapters.json` mapping Pioneer chapter numbers to start frames:
 
 ```bash
 python3 rpi/msx-ld-player.py \
-  --video ld_fast.mp4 \
+  --video ld_fast.mkv \
   --capture /dev/video0 \
   --serial /dev/ttyACM0 --baud 115200 \
+  --cas-audio-sink "alsasink device=plughw:1,0" \
   --chapters chapters.json \
   --key-threshold 0.08
 ```

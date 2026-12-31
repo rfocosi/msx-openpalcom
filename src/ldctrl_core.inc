@@ -33,7 +33,10 @@ RSLREG  =       0x0138          ; Read primary slot register (port 0xA8) into A
 CALBAS  =       0x0159          ; Inter-slot call to BASIC ROM routine in IX
 
 ; MSX system work area
+PUTPNT  =       0xF3F8          ; Keyboard buffer write pointer
+GETPNT  =       0xF3FA          ; Keyboard buffer read pointer
 VALTYP  =       0xF663          ; Value type: 2=int, 3=str, 4=single, 8=double
+KEYBUF  =       0xFBF0          ; Keyboard buffer (40 bytes)
 EXPTBL  =       0xFCC1          ; Primary slot expansion flags (4 bytes)
 SLTTBL  =       0xFCC5          ; Secondary slot register mirrors (4 bytes)
 SLTWRK  =       0xFD09          ; Per-slot/page 2-byte workspace (128 bytes)
@@ -566,12 +569,64 @@ CMD_LDRAW:
         pop     hl
         ret
 
-; CALL LD - Starts disc playback (PL\r)
+; CALL LD  |  CALL LD(<mode>)
+;   bare or 1 -> send LD\r and queue RUN"CAS:"\r (Palcom cassette .BAS boot)
+;   2         -> send LD\r and queue BLOAD"CAS:",R\r (binary cassette boot)
+;   0         -> send PL\r only (play without cassette load)
 CMD_LD:
+        cp      #'('
+        jr      nz, 10$         ; Bare CALL LD -> mode 1
+        inc     hl              ; Consume '('
+        call    CALL_GETBYT     ; A = mode
+        push    af
+        call    EXPECT_RPAREN
+        pop     af
+        or      a
+        jr      z, 30$          ; Mode 0 -> play only (PL\r)
+        cp      #2
+        jr      z, 20$          ; Mode 2 -> BLOAD"CAS:",R\r
+10$:
+        ; Mode 1 (default): send LD\r and queue RUN"CAS:"\r
+        push    hl
+        ld      hl, #STR_LD_CR
+        call    SEND_STR
+        ld      hl, #STR_RUN_CAS
+        call    QUEUE_KEYS
+        pop     hl
+        ret
+20$:
+        ; Mode 2: send LD\r and queue BLOAD"CAS:",R\r
+        push    hl
+        ld      hl, #STR_LD_CR
+        call    SEND_STR
+        ld      hl, #STR_BLOAD_CAS
+        call    QUEUE_KEYS
+        pop     hl
+        ret
+30$:
+        ; Mode 0: play only (PL\r)
         push    hl
         ld      hl, #STR_PL_CR
         call    SEND_STR
         pop     hl
+        ret
+
+; Resets MSX KEYBUF read/write pointers and queues null-terminated string at HL
+QUEUE_KEYS:
+        di
+        ld      de, #KEYBUF
+        ld      (GETPNT), de
+10$:
+        ld      a, (hl)
+        or      a
+        jr      z, 20$
+        ld      (de), a
+        inc     hl
+        inc     de
+        jr      10$
+20$:
+        ld      (PUTPNT), de
+        ei
         ret
 
 ; CALL LDCFG(<mode>)
@@ -1162,6 +1217,18 @@ INIT_RS232:
 ; Constant Strings (Pioneer Level III RS-232C ASCII commands, CR-terminated)
 ;==============================================================================
 STR_PL_CR:      .ascii  "PL"
+                .db     0x0D, 0
+STR_LD_CR:      .ascii  "LD"
+                .db     0x0D, 0
+STR_RUN_CAS:    .ascii  "RUN"
+                .db     0x22
+                .ascii  "CAS:"
+                .db     0x22, 0x0D, 0
+STR_BLOAD_CAS:  .ascii  "BLOAD"
+                .db     0x22
+                .ascii  "CAS:"
+                .db     0x22
+                .ascii  ",R"
                 .db     0x0D, 0
 STR_ST_CR:      .ascii  "ST"
                 .db     0x0D, 0

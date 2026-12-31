@@ -89,6 +89,17 @@ class LDController:
             self.state = "PLAY"
             return None
 
+        if m == "LD":
+            # Authentic Palcom cassette boot: mute Right channel (FSK data) on TV,
+            # cue start of disc, and play at 1.0x while cas-audio-sink feeds MSX EAR.
+            self.stop_marker = None
+            self.audio_mode = 1
+            self.backend.set_audio_mode(1)
+            self.backend.seek_frame(0)
+            self.backend.play(1.0)
+            self.state = "PLAY"
+            return "R\r"
+
         if m in ("ST", "PA"):
             self.backend.pause()
             self.state = "STILL"
