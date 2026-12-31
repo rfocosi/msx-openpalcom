@@ -137,7 +137,16 @@ src/
   ldctrl_core.inc       # Shared P-BASIC parser, translator, and I/O routines
   ldrom.asm / .params   # 16 KB MSX cartridge ROM wrapper
   ldctrl.asm / .params  # H.GONE RAM binary wrapper (BLOAD ...,R)
+bridge/
+  msx_ld_bridge/        # Arduino Centronics parallel-to-USB-serial bridge
+  README.md             # 14-pin MSX wiring, 5V safety, and flashing guide
+rpi/
+  msx-ld-player.py      # Raspberry Pi 4/5 LD player & video compositor CLI
+  ld_player/            # Protocol parser, controller, GStreamer/mpv backends
+  README.md             # RPi setup, lossless stereo FSK prep, tuning guide
 test/
   verify_openmsx.py     # Headless openMSX end-to-end test suite
+  test_rpi_controller.py# RPi controller, mpv IPC, and GStreamer tests
+  test_bridge_logic.cpp # Host C++ tests for bridge ring buffer & BUSY sync
 archive/                # Legacy prototypes and LDCTRL_legacy.ASM
 ```

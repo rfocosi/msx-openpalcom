@@ -16,6 +16,11 @@ LaserDisc never freezes or interrupts the live MSX screen.
 from __future__ import annotations
 
 import logging
+import os
+import re
+import shutil
+import subprocess
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -49,6 +54,100 @@ def _request_pad(element, name: str):
     return element.get_request_pad(name)
 
 
+_XWININFO_LINE_RE = re.compile(r'^(\s+)(0x[0-9a-fA-F]+)\s+"([^"]*)":\s*\(([^)]*)\)')
+
+
+def _parse_xwininfo_tree(output: str) -> list[tuple[int, int, str, str]]:
+    """Parse `xwininfo -root -tree` output into (indent, xid, title, wm_class)."""
+    entries: list[tuple[int, int, str, str]] = []
+    for line in output.splitlines():
+        match = _XWININFO_LINE_RE.match(line)
+        if not match:
+            continue
+        indent, xid_hex, title, wm_class = match.groups()
+        entries.append((len(indent), int(xid_hex, 16), title, wm_class))
+    return entries
+
+
+def _find_x11_windows(title_query: str, *, exact: bool = False) -> list[int]:
+    """Return X11 client window IDs matching `title_query`, deepest child first."""
+    if not os.environ.get("DISPLAY") or shutil.which("xwininfo") is None:
+        return []
+    try:
+        res = subprocess.run(
+            ["xwininfo", "-root", "-tree"],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if res.returncode != 0:
+        return []
+
+    needle = title_query.lower()
+    matches: list[tuple[int, int]] = []
+    for indent, xid, title, wm_class in _parse_xwininfo_tree(res.stdout):
+        if "mutter-x11-frames" in wm_class.lower():
+            continue
+        if exact:
+            if title != title_query:
+                continue
+        elif needle not in title.lower():
+            continue
+        matches.append((indent, xid))
+
+    matches.sort(key=lambda item: item[0], reverse=True)
+    return [xid for _, xid in matches]
+
+
+def _resolve_x11_capture_xid(spec: str, timeout_s: float = 5.0) -> int:
+    """Resolve an `x11:<xid-or-title>` capture specification to an X11 window ID."""
+    target = spec.strip()
+    if not target:
+        raise RuntimeError("Empty X11 capture spec; expected x11:<window-name-or-xid>")
+    try:
+        return int(target, 0)
+    except ValueError:
+        pass
+
+    deadline = time.monotonic() + timeout_s
+    while True:
+        xids = _find_x11_windows(target, exact=False)
+        if xids:
+            return xids[0]
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.15)
+    raise RuntimeError(f"Could not find X11 window matching {target!r} within {timeout_s:.1f}s")
+
+
+def _set_x11_window_title(xid: int, title: str) -> bool:
+    """Set X11 title properties on a window via `xprop`."""
+    if not os.environ.get("DISPLAY") or shutil.which("xprop") is None:
+        return False
+    ok = False
+    for prop, fmt in (
+        ("_NET_WM_NAME", "8u"),
+        ("_NET_WM_ICON_NAME", "8u"),
+        ("WM_NAME", "8s"),
+        ("WM_ICON_NAME", "8s"),
+    ):
+        try:
+            res = subprocess.run(
+                ["xprop", "-id", hex(xid), "-f", prop, fmt, "-set", prop, title],
+                capture_output=True,
+                timeout=2.0,
+                check=False,
+            )
+            if res.returncode == 0:
+                ok = True
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return ok
+
+
 class GStreamerCompositorBackend(LDPlayerBackend):
     """Plays an LD video file and composites a live MSX capture source over it."""
 
@@ -65,6 +164,9 @@ class GStreamerCompositorBackend(LDPlayerBackend):
         video_sink: str | None = None,
         audio_sink: str | None = None,
         cas_audio_sink: str | None = None,
+        cas_remod: bool = False,
+        cas_baud: int = 2400,
+        window_title: str = "MSX LaserDisc Player",
     ) -> None:
         self.video_path = str(video_path)
         self.capture = capture
@@ -77,6 +179,17 @@ class GStreamerCompositorBackend(LDPlayerBackend):
         self.video_sink_name = video_sink or ("glimagesink" if use_gl else "autovideosink")
         self.audio_sink_name = audio_sink or "autoaudiosink"
         self.cas_audio_sink_name = cas_audio_sink
+        self.cas_remod = cas_remod
+        self.cas_baud = cas_baud
+        self.window_title = window_title
+
+        self._pre_start_gl_xids: set[int] = set()
+        self._window_titled: bool = False
+        self._window_title_attempts: int = 0
+
+        self._remod_dir: tempfile.TemporaryDirectory[str] | None = None
+        self._remod_wav_path: str | None = None
+        self._cas_pipeline = None
 
         self.errors: list[str] = []
         self._lock = threading.Lock()
@@ -90,6 +203,7 @@ class GStreamerCompositorBackend(LDPlayerBackend):
         self._osd_enabled = False
 
         self._gst = None
+        self._glib = None
         self._ld_pipeline = None
         self._comp_pipeline = None
         self._osd = None
@@ -107,13 +221,24 @@ class GStreamerCompositorBackend(LDPlayerBackend):
         import gi
 
         gi.require_version("Gst", "1.0")
-        from gi.repository import Gst
+        from gi.repository import GLib, Gst
 
         Gst.init(None)
         self._gst = Gst
+        self._glib = GLib
+
+        if self.cas_remod and self.cas_audio_sink_name:
+            self._prepare_remod_wav()
 
         self._build_ld_pipeline(Gst)
         self._build_compositor_pipeline(Gst)
+
+        if self.window_title and self.video_sink_name != "fakesink" and os.environ.get("DISPLAY"):
+            self._pre_start_gl_xids = set(_find_x11_windows("OpenGL renderer", exact=True))
+        else:
+            self._pre_start_gl_xids = set()
+        self._window_titled = False
+        self._window_title_attempts = 0
 
         # Start compositor first so MSX video is live immediately
         self._comp_pipeline.set_state(Gst.State.PLAYING)
@@ -121,6 +246,8 @@ class GStreamerCompositorBackend(LDPlayerBackend):
         if ret == Gst.StateChangeReturn.FAILURE:
             self._drain_bus_errors(self._comp_pipeline, "compositor")
             raise RuntimeError(f"Failed to start compositor pipeline: {self.errors}")
+
+        self._try_apply_window_title()
 
         # Preroll LD pipeline to PAUSED (Still on frame 0)
         self._ld_pipeline.set_state(Gst.State.PAUSED)
@@ -142,12 +269,68 @@ class GStreamerCompositorBackend(LDPlayerBackend):
             self._pusher_thread = None
 
         if self._gst is not None:
+            if self._cas_pipeline is not None:
+                self._drain_bus_errors(self._cas_pipeline, "cas_remod")
+                self._cas_pipeline.set_state(self._gst.State.NULL)
+                self._cas_pipeline = None
             if self._ld_pipeline is not None:
                 self._drain_bus_errors(self._ld_pipeline, "ld_player")
                 self._ld_pipeline.set_state(self._gst.State.NULL)
             if self._comp_pipeline is not None:
                 self._drain_bus_errors(self._comp_pipeline, "compositor")
                 self._comp_pipeline.set_state(self._gst.State.NULL)
+
+        if self._remod_dir is not None:
+            self._remod_dir.cleanup()
+            self._remod_dir = None
+            self._remod_wav_path = None
+
+    def _prepare_remod_wav(self) -> None:
+        from ..palcom_fsk import blocks_to_msx_wav, extract_palcom_blocks, inspect_msx_tape_blocks
+
+        log.info("Decoding Palcom FM track from %s for MSX re-modulation...", self.video_path)
+        blocks = extract_palcom_blocks(self.video_path)
+        if not blocks:
+            log.warning("No Palcom FM blocks found in %s; --cas-remod will be silent", self.video_path)
+            return
+        info = inspect_msx_tape_blocks(blocks)
+        wav_bytes = blocks_to_msx_wav(blocks, baud=self.cas_baud)
+        self._remod_dir = tempfile.TemporaryDirectory(prefix="msx_ld_remod_")
+        wav_path = Path(self._remod_dir.name) / "ld_boot.wav"
+        wav_path.write_bytes(wav_bytes)
+        self._remod_wav_path = str(wav_path)
+        log.info(
+            "Prepared re-modulated MSX WAV (%s %s, %d baud, %d bytes)",
+            info["type"],
+            info["name"],
+            self.cas_baud,
+            len(wav_bytes),
+        )
+
+    def trigger_ld_boot(self) -> None:
+        if not (self.cas_remod and self.cas_audio_sink_name and self._remod_wav_path):
+            return
+        Gst = self._gst
+        if self._cas_pipeline is not None:
+            self._drain_bus_errors(self._cas_pipeline, "cas_remod")
+            self._cas_pipeline.set_state(Gst.State.NULL)
+            self._cas_pipeline = None
+
+        pipe = Gst.Pipeline.new("cas_remod")
+        src = self._make(Gst, "filesrc", "cas_filesrc")
+        src.set_property("location", self._remod_wav_path)
+        wav = self._make(Gst, "wavparse", "cas_wavparse")
+        conv = self._make(Gst, "audioconvert", "cas_aconv")
+        resamp = self._make(Gst, "audioresample", "cas_aresamp")
+        sink = self._make_sink(Gst, self.cas_audio_sink_name, "cas_sink")
+        for el in (src, wav, conv, resamp, sink):
+            pipe.add(el)
+        src.link(wav)
+        wav.link(conv)
+        conv.link(resamp)
+        resamp.link(sink)
+        self._cas_pipeline = pipe
+        pipe.set_state(Gst.State.PLAYING)
 
     def _make(self, Gst, factory: str, name: str | None = None):
         el = Gst.ElementFactory.make(factory, name)
@@ -208,7 +391,7 @@ class GStreamerCompositorBackend(LDPlayerBackend):
 
         aq.link(aconv)
 
-        if self.cas_audio_sink_name:
+        if self.cas_audio_sink_name and not self.cas_remod:
             # Split stereo audio: TV gets pan/volume-controlled mix;
             # MSX cassette EAR gets raw, unmuted, unmodified Right channel (src_1).
             acaps = self._make(Gst, "capsfilter", "ld_acaps")
@@ -307,6 +490,8 @@ class GStreamerCompositorBackend(LDPlayerBackend):
         ld_src.set_property("is-live", True)
         ld_src.set_property("format", Gst.Format.TIME)
         ld_src.set_property("do-timestamp", True)
+        ld_src.set_property("block", False)
+        ld_src.set_property("max-bytes", self._frame_size * 2)
         ld_src.set_property(
             "caps",
             Gst.Caps.from_string(
@@ -314,6 +499,8 @@ class GStreamerCompositorBackend(LDPlayerBackend):
             ),
         )
         ld_q = self._make(Gst, "queue", "comp_ld_q")
+        ld_q.set_property("max-size-buffers", 2)
+        ld_q.set_property("leaky", 2)  # downstream
         pipe.add(ld_src)
         pipe.add(ld_q)
         ld_src.link(ld_q)
@@ -323,8 +510,15 @@ class GStreamerCompositorBackend(LDPlayerBackend):
             mix.set_property("background", "black")
             ld_up = self._make(Gst, "glupload", "ld_glup")
             ld_cc = self._make(Gst, "glcolorconvert", "ld_glcc")
+            out_caps = self._make(Gst, "capsfilter", "out_caps")
+            out_caps.set_property(
+                "caps",
+                Gst.Caps.from_string(
+                    f"video/x-raw(memory:GLMemory),width={self.width},height={self.height},framerate={self.output_fps}/1"
+                ),
+            )
             vsink = self._make_sink(Gst, self.video_sink_name, "vsink")
-            for el in (ld_up, ld_cc, mix, vsink):
+            for el in (ld_up, ld_cc, mix, out_caps, vsink):
                 pipe.add(el)
             ld_q.link(ld_up)
             ld_up.link(ld_cc)
@@ -332,7 +526,8 @@ class GStreamerCompositorBackend(LDPlayerBackend):
             ld_pad.set_property("zorder", 0)
             ld_pad.set_property("alpha", 1.0)
             ld_cc.get_static_pad("src").link(ld_pad)
-            mix.link(vsink)
+            mix.link(out_caps)
+            out_caps.link(vsink)
         else:
             mix = self._make(Gst, "compositor", "mix")
             mix.set_property("background", "black")
@@ -352,15 +547,30 @@ class GStreamerCompositorBackend(LDPlayerBackend):
 
         # Optional live MSX capture branch
         if self.capture != "none":
+            msx_rate = None
             if self.capture == "test":
                 msx_src = self._make(Gst, "videotestsrc", "msx_src")
                 msx_src.set_property("is-live", True)
-                msx_src.set_property("pattern", "smpte")
+                msx_src.set_property("pattern", "ball")
+            elif self.capture.startswith("x11:"):
+                xid = _resolve_x11_capture_xid(self.capture[4:])
+                log.info("Capturing live X11 window %s for MSX overlay", hex(xid))
+                msx_src = self._make(Gst, "ximagesrc", "msx_src")
+                msx_src.set_property("xid", xid)
+                msx_src.set_property("use-damage", False)
+                msx_src.set_property("show-pointer", False)
+                msx_rate = self._make(Gst, "capsfilter", "msx_rate")
+                msx_rate.set_property(
+                    "caps",
+                    Gst.Caps.from_string(f"video/x-raw,framerate={self.output_fps}/1"),
+                )
             else:
                 msx_src = self._make(Gst, "v4l2src", "msx_src")
                 msx_src.set_property("device", self.capture)
 
             msx_q = self._make(Gst, "queue", "msx_q")
+            msx_q.set_property("max-size-buffers", 2)
+            msx_q.set_property("leaky", 2)  # downstream
             msx_conv = self._make(Gst, "videoconvert", "msx_vconv")
             msx_scale = self._make(Gst, "videoscale", "msx_vscale")
             msx_caps = self._make(Gst, "capsfilter", "msx_caps")
@@ -372,7 +582,12 @@ class GStreamerCompositorBackend(LDPlayerBackend):
             )
             for el in (msx_src, msx_q, msx_conv, msx_scale, msx_caps):
                 pipe.add(el)
-            msx_src.link(msx_q)
+            if msx_rate is not None:
+                pipe.add(msx_rate)
+                msx_src.link(msx_rate)
+                msx_rate.link(msx_q)
+            else:
+                msx_src.link(msx_q)
             msx_q.link(msx_conv)
             msx_conv.link(msx_scale)
             msx_scale.link(msx_caps)
@@ -446,11 +661,44 @@ class GStreamerCompositorBackend(LDPlayerBackend):
                 frame = self._black_frame if self._parked else self._latest_ld_frame
             buf = Gst.Buffer.new_allocate(None, len(frame), None)
             buf.fill(0, frame)
-            self._ld_src.emit("push-buffer", buf)
+            ret = self._ld_src.emit("push-buffer", buf)
+            if ret in (Gst.FlowReturn.FLUSHING, Gst.FlowReturn.EOS, Gst.FlowReturn.ERROR):
+                break
             elapsed = time.monotonic() - t0
             remaining = interval - elapsed
             if remaining > 0:
                 self._stop_pusher.wait(remaining)
+
+    def _try_apply_window_title(self) -> None:
+        self._window_title_attempts += 1
+        if not self.window_title or self.video_sink_name == "fakesink" or not os.environ.get("DISPLAY"):
+            self._window_titled = True
+            return
+        xids = [
+            x
+            for x in _find_x11_windows("OpenGL renderer", exact=True)
+            if x not in self._pre_start_gl_xids
+        ]
+        if xids:
+            if _set_x11_window_title(xids[0], self.window_title):
+                log.info("Renamed player window %s to %r", hex(xids[0]), self.window_title)
+            self._window_titled = True
+
+    def poll(self) -> bool:
+        if self._glib is not None:
+            ctx = self._glib.MainContext.default()
+            while ctx.iteration(False):
+                pass
+        if not self._window_titled and self._window_title_attempts < 20:
+            self._try_apply_window_title()
+        if self._gst is not None:
+            if self._comp_pipeline is not None:
+                self._drain_bus_errors(self._comp_pipeline, "compositor")
+            if self._ld_pipeline is not None:
+                self._drain_bus_errors(self._ld_pipeline, "ld_player")
+            if self.errors:
+                return False
+        return True
 
     def _drain_bus_errors(self, pipeline, label: str) -> None:
         Gst = self._gst

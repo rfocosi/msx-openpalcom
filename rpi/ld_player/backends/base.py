@@ -41,6 +41,13 @@ class LDPlayerBackend:
     def set_osd(self, enabled: bool, text: str = "") -> None:
         raise NotImplementedError
 
+    def trigger_ld_boot(self) -> None:
+        """Optional hook called on LD\\r to start re-modulated cassette audio."""
+
+    def poll(self) -> bool:
+        """Pump backend events/bus; return False if backend exited or window closed."""
+        return True
+
     def get_current_frame(self) -> int:
         raise NotImplementedError
 
@@ -112,6 +119,10 @@ class DryRunBackend(LDPlayerBackend):
         self.osd_text = text
         self.events.append(("set_osd", (enabled, text)))
         log.info("[dryrun] set_osd(enabled=%s, text=%r)", enabled, text)
+
+    def trigger_ld_boot(self) -> None:
+        self.events.append(("trigger_ld_boot", None))
+        log.info("[dryrun] trigger_ld_boot()")
 
     def get_current_frame(self) -> int:
         return self.current_frame

@@ -50,6 +50,9 @@ def _build_backend(args: argparse.Namespace):
             video_sink=args.video_sink,
             audio_sink=args.audio_sink,
             cas_audio_sink=args.cas_audio_sink,
+            cas_remod=args.cas_remod,
+            cas_baud=args.cas_baud,
+            window_title=args.window_title,
         )
 
     raise SystemExit(f"Unknown backend: {args.backend}")
@@ -73,7 +76,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument(
         "--capture",
         default="none",
-        help="MSX capture device: 'none', 'test', or V4L2 device like '/dev/video0' (default: none)",
+        help="MSX capture device: 'none', 'test', 'x11:<window-name-or-xid>' (e.g. 'x11:openMSX'), or V4L2 device like '/dev/video0' (default: none)",
     )
     p.add_argument(
         "--backend",
@@ -101,11 +104,28 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="GLSL luma black-key threshold for MSX superimpose (default: 0.08)",
     )
     p.add_argument("--no-gl", action="store_true", help="Use CPU GStreamer compositor")
+    p.add_argument(
+        "--window-title",
+        default="MSX LaserDisc Player",
+        help="Player window title when using an X11 GL video sink (default: 'MSX LaserDisc Player')",
+    )
     p.add_argument("--video-sink", help="Override GStreamer video sink (e.g. waylandsink, fakesink)")
     p.add_argument("--audio-sink", help="Override GStreamer audio sink (e.g. autoaudiosink, fakesink)")
     p.add_argument(
         "--cas-audio-sink",
-        help="Optional GStreamer sink receiving raw Right-channel FSK audio for MSX CMT EAR (e.g. 'alsasink device=plughw:1,0')",
+        help="Optional GStreamer sink receiving cassette FSK audio for MSX CMT EAR (e.g. 'alsasink device=plughw:1,0')",
+    )
+    p.add_argument(
+        "--cas-remod",
+        action="store_true",
+        help="Decode Palcom half-cycle FM from LD video and play standard MSX FSK WAV on --cas-audio-sink when LD\\r arrives",
+    )
+    p.add_argument(
+        "--cas-baud",
+        type=int,
+        choices=(1200, 2400),
+        default=2400,
+        help="Baud rate for --cas-remod synthesized MSX cassette audio (default: 2400)",
     )
     p.add_argument("--verbose", "-v", action="store_true", help="Enable debug logging")
     return p.parse_args(argv)
@@ -140,6 +160,9 @@ def main(argv: list[str] | None = None) -> int:
     backend.start()
     try:
         while running:
+            if not backend.poll():
+                log.info("Backend stopped or output window closed; exiting")
+                break
             commands = cmd_input.read_commands()
             for line in commands:
                 log.debug("RX: %r", line)

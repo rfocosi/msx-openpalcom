@@ -97,6 +97,7 @@ class LDController:
             self.backend.set_audio_mode(1)
             self.backend.seek_frame(0)
             self.backend.play(1.0)
+            self.backend.trigger_ld_boot()
             self.state = "PLAY"
             return "R\r"
 
