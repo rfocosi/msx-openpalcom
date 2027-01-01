@@ -630,7 +630,7 @@ QUEUE_KEYS:
         ret
 
 ; CALL LDCFG(<mode>)
-;   0 = print current mode (1 or 2) via BIOS CHPUT
+;   0 = print current mode ("1 = Parallel printer port" or "2 = RS-232C") via BIOS CHPUT
 ;   1 = Parallel Printer Port (LPTOUT)
 ;   2 = MSX RS-232C (8251 @ 0x80/0x81)
 CMD_LDCFG:
@@ -655,20 +655,16 @@ CMD_LDCFG:
         ret
 
 10$:
-        ; Mode 0: print current COM_MODE via BIOS CHPUT
+        ; Mode 0: print current COM_MODE ("Number = Device") via BIOS CHPUT
         push    hl
         call    GET_WORK_PTR
         ld      a, (hl)
-        or      a
-        jr      nz, 15$
-        ld      a, #1
+        cp      #2
+        ld      hl, #STR_MODE2_MSG
+        jr      z, 15$
+        ld      hl, #STR_MODE1_MSG
 15$:
-        add     a, #'0'
-        call    CHPUT
-        ld      a, #0x0D
-        call    CHPUT
-        ld      a, #0x0A
-        call    CHPUT
+        call    PRINT_STR
         pop     hl
         ret
 
@@ -1276,5 +1272,9 @@ STR_CH:         .ascii  "CH"
                 .db     0
 STR_SE_CR:      .ascii  "SE"
                 .db     0x0D, 0
+STR_MODE1_MSG:  .ascii  "1 = Parallel printer port"
+                .db     0x0D, 0x0A, 0
+STR_MODE2_MSG:  .ascii  "2 = RS-232C"
+                .db     0x0D, 0x0A, 0
 ERR_MODE_MSG:   .ascii  "Invalid mode (0-2)"
                 .db     0x0D, 0x0A, 0

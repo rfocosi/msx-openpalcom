@@ -108,6 +108,9 @@ def run_openmsx_case(
             + BASIC_COMMANDS
             + [
                 "CALL LDCFG(0)",
+                "CALL LDCFG(2)",
+                "CALL LDCFG(0)",
+                "CALL LDCFG(1)",
                 "CALL LDCFG(9)",
                 "CALL UNKNOWN",
                 'PRINT "DONE_OK"',
@@ -190,7 +193,8 @@ def verify_result(name: str, wire: bytes, screen: str) -> bool:
 
     lines = [ln.strip() for ln in screen.splitlines()]
     checks = [
-        ("CALL LDCFG(0) printed '1'", "1" in lines),
+        ("CALL LDCFG(0) printed '1 = Parallel printer port'", "1 = Parallel printer port" in lines),
+        ("CALL LDCFG(0) printed '2 = RS-232C'", "2 = RS-232C" in lines),
         ("CALL LDCFG(9) printed 'Invalid mode (0-2)'", any("Invalid mode (0-2)" in ln for ln in lines)),
         ("CALL UNKNOWN reported 'Syntax error'", any("Syntax error" in ln for ln in lines)),
         ("No unexpected 'Syntax error' count (exactly 1)", sum("Syntax error" in ln for ln in lines) == 1),
