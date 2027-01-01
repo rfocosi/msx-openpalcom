@@ -144,6 +144,9 @@ rpi/
   msx-ld-player.py      # Raspberry Pi 4/5 LD player & video compositor CLI
   ld_player/            # Protocol parser, controller, GStreamer/mpv backends
   README.md             # RPi setup, lossless stereo FSK prep, tuning guide
+rpi-image/
+  build.sh              # Buildroot 2026.02.3 Docker builder for Pi 4/5 SD image
+  README.md             # Fast-boot SquashFS + exFAT image layout & flashing guide
 test/
   verify_openmsx.py     # Headless openMSX end-to-end test suite
   test_rpi_controller.py# RPi controller, mpv IPC, and GStreamer tests

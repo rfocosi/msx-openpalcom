@@ -2,7 +2,7 @@ DOCKER_IMG   ?= rfocosi/msx-sdcc-toolchain:latest
 DOCKER_RUN    = docker run --rm -v $(CURDIR):/workspace $(DOCKER_IMG)
 ARDUINO_FQBN ?= arduino:avr:uno
 
-.PHONY: all rom bin bridge bridge-rp2040 bridge-rp2350 test test-bridge clean
+.PHONY: all rom bin bridge bridge-rp2040 bridge-rp2350 rpi-image-defconfig rpi-image test test-bridge clean
 
 all: rom bin
 
@@ -38,6 +38,12 @@ test-bridge:
 test: all test-bridge
 	python3 test/verify_openmsx.py
 	python3 -m unittest discover -s test -p 'test_*.py' -v
+
+rpi-image-defconfig:
+	./rpi-image/build.sh defconfig
+
+rpi-image:
+	./rpi-image/build.sh build
 
 clean:
 	rm -f build/* target/*

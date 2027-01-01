@@ -37,4 +37,8 @@ venv/
 *.swp
 *~
 
+# Buildroot RPi image outputs & cache
+rpi-image/dl/
+rpi-image/output/
+
 .local/
