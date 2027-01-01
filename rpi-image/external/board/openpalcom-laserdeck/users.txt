@@ -1,0 +1,2 @@
+- -1 input -1 - - - - -
+openpalcom 1000 openpalcom 1000 =openpalcom /lddata /bin/sh video,audio,dialout,input OpenPalcom LaserDeck user

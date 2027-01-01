@@ -1,2 +1,2 @@
-name: MSX_LD
-desc: Minimal fast-boot MSX LaserDisc player & compositor image for Raspberry Pi 4/5
+name: OPENPALCOM_LASERDECK
+desc: Minimal fast-boot OpenPalcom LaserDeck player & compositor image for Raspberry Pi 4/5

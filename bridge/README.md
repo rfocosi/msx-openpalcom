@@ -1,6 +1,6 @@
-# MSX Centronics Parallel-to-USB-Serial Bridge
+# OpenPalcom Bridge — MSX Centronics Parallel-to-USB-Serial Bridge
 
-Forwards bytes written by MSX BIOS `LPTOUT` (`0x00A5`) on the MSX printer port safely over USB serial (`115200` baud) to the Raspberry Pi player daemon (`rpi/msx-ld-player.py`).
+Forwards bytes written by MSX BIOS `LPTOUT` (`0x00A5`) on the MSX printer port safely over USB serial (`115200` baud) to the OpenPalcom LaserDeck player daemon (`rpi/openpalcom-laserdeck.py`).
 
 Uses a falling-edge hardware interrupt (`INT0`) on `/STROBE` and direct port reads on ATmega328P so short MSX `/STROBE` pulses (~4.2 µs on MSX1, ~2.1 µs on Turbo R) are latched reliably without dropping bytes.
 
@@ -49,15 +49,15 @@ Pins 10, 12, and 13 are not connected.
 
 ### Arduino IDE
 
-1. Open `bridge/msx_ld_bridge/msx_ld_bridge.ino`.
+1. Open `bridge/openpalcom-bridge/openpalcom-bridge.ino`.
 2. Select **Arduino Uno** or **Arduino Nano** and its serial port.
 3. Click **Upload**.
 
 ### `arduino-cli`
 
 ```bash
-arduino-cli compile --fqbn arduino:avr:uno bridge/msx_ld_bridge
-arduino-cli upload -p /dev/ttyACM0 --fqbn arduino:avr:uno bridge/msx_ld_bridge
+arduino-cli compile --fqbn arduino:avr:uno bridge/openpalcom-bridge
+arduino-cli upload -p /dev/ttyACM0 --fqbn arduino:avr:uno bridge/openpalcom-bridge
 ```
 
 *(For a classic Nano with old bootloader, use `arduino:avr:nano:cpu=atmega328old`.)*
@@ -105,15 +105,15 @@ make bridge-rp2040   # Raspberry Pi Pico (RP2040) -> build/bridge_rp2040/
 make bridge-rp2350   # Raspberry Pi Pico 2 (RP2350) -> build/bridge_rp2350/
 
 # Upload (hold BOOTSEL on first flash if needed)
-arduino-cli upload -p /dev/ttyACM0 --fqbn rp2040:rp2040:rpipico bridge/msx_ld_bridge
-arduino-cli upload -p /dev/ttyACM0 --fqbn rp2040:rp2040:rpipico2 bridge/msx_ld_bridge
+arduino-cli upload -p /dev/ttyACM0 --fqbn rp2040:rp2040:rpipico bridge/openpalcom-bridge
+arduino-cli upload -p /dev/ttyACM0 --fqbn rp2040:rp2040:rpipico2 bridge/openpalcom-bridge
 ```
 
 ---
 
 ## `ENABLE_BUSY_SYNC` Option
 
-In `msx_ld_bridge.ino`:
+In `openpalcom-bridge.ino`:
 
 - **`ENABLE_BUSY_SYNC 0` (default):** Non-blocking mode. `BUSY` is only raised when the 64-byte ring buffer reaches high-watermark (`56` bytes) and released at `48` bytes.
 - **`ENABLE_BUSY_SYNC 1`:** Search-complete sync mode. After forwarding `SE\r` or `RJ\r`, the bridge holds `BUSY` high so MSX `LPTOUT` waits until the Raspberry Pi replies `R\r` (with a `3000 ms` safety timeout so the MSX never freezes if the Pi is disconnected).
@@ -125,7 +125,7 @@ In `msx_ld_bridge.ino`:
 Plug the Arduino into the Raspberry Pi via USB (appears as `/dev/ttyACM0` on Uno or `/dev/ttyUSB0` on CH340 Nano clones) and run:
 
 ```bash
-python3 rpi/msx-ld-player.py \
+python3 rpi/openpalcom-laserdeck.py \
   --video ld_fast.mkv \
   --capture /dev/video0 \
   --serial /dev/ttyACM0 --baud 115200 \
@@ -137,7 +137,7 @@ python3 rpi/msx-ld-player.py \
 
 ## Host Unit Tests
 
-The pure-C++ ring buffer, `BUSY` hysteresis, overflow counter, and `R\r` sync/timeout logic live in `bridge/msx_ld_bridge/bridge_logic.h` and are tested directly on Linux with `g++`:
+The pure-C++ ring buffer, `BUSY` hysteresis, overflow counter, and `R\r` sync/timeout logic live in `bridge/openpalcom-bridge/bridge_logic.h` and are tested directly on Linux with `g++`:
 
 ```bash
 make test-bridge

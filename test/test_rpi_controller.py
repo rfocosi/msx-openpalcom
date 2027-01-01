@@ -17,11 +17,11 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "rpi"))
 sys.path.insert(0, str(ROOT / "test"))
 
-from ld_player.backends.base import DryRunBackend
-from ld_player.backends.mpv_backend import MpvBackend
-from ld_player.controller import LDController
-from ld_player.inputs import FileTailInput
-from ld_player.protocol import CommandBuffer, LDCommand, parse_command
+from openpalcom_laserdeck.backends.base import DryRunBackend
+from openpalcom_laserdeck.backends.mpv_backend import MpvBackend
+from openpalcom_laserdeck.controller import LDController
+from openpalcom_laserdeck.inputs import FileTailInput
+from openpalcom_laserdeck.protocol import CommandBuffer, LDCommand, parse_command
 
 
 class TestProtocol(unittest.TestCase):
@@ -262,7 +262,7 @@ class TestMpvBackendIpc(unittest.TestCase):
 
 class TestGStreamerCompositor(unittest.TestCase):
     def test_dual_pipeline_headless(self) -> None:
-        from ld_player.backends.gstreamer_compositor import GStreamerCompositorBackend
+        from openpalcom_laserdeck.backends.gstreamer_compositor import GStreamerCompositorBackend
 
         with tempfile.TemporaryDirectory() as tmp:
             video = Path(tmp) / "test_ld.webm"
@@ -331,7 +331,7 @@ class TestGStreamerCompositor(unittest.TestCase):
     def test_x11_window_discovery_and_capture_resolution(self) -> None:
         from unittest import mock
 
-        from ld_player.backends.gstreamer_compositor import (
+        from openpalcom_laserdeck.backends.gstreamer_compositor import (
             _find_x11_windows,
             _parse_xwininfo_tree,
             _resolve_x11_capture_xid,
@@ -369,7 +369,7 @@ class TestPalcomFsk(unittest.TestCase):
         import io
         import wave
 
-        from ld_player.palcom_fsk import (
+        from openpalcom_laserdeck.palcom_fsk import (
             CAS_SYNC,
             blocks_to_cas,
             blocks_to_msx_wav,
@@ -407,8 +407,8 @@ class TestPalcomFsk(unittest.TestCase):
     def test_real_badlands_ogv_extract_remod_and_openmsx_load(self) -> None:
         import os
 
-        from ld_player.backends.gstreamer_compositor import GStreamerCompositorBackend
-        from ld_player.palcom_fsk import (
+        from openpalcom_laserdeck.backends.gstreamer_compositor import GStreamerCompositorBackend
+        from openpalcom_laserdeck.palcom_fsk import (
             blocks_to_msx_wav,
             extract_palcom_blocks,
             inspect_msx_tape_blocks,
@@ -454,7 +454,7 @@ class TestPalcomFsk(unittest.TestCase):
                     "-machine",
                     "Toshiba_HX-10",
                     "-carta",
-                    str(ROOT / "target" / "ldrom.rom"),
+                    str(ROOT / "target" / "openpalcom.rom"),
                     "-control",
                     "stdio",
                 ],

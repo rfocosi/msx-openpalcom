@@ -1,11 +1,16 @@
-# MSX LaserDisc Controller (`LD_ROM`)
+# OpenPalcom LaserDeck (`msx-openpalcom`)
 
-MSX-BASIC extension implementing **Pioneer PX-7 P-BASIC `CALL` / `_` LaserDisc commands** and emitting standard **Pioneer Level III RS-232C ASCII commands** (CR-terminated, `0x0D`) over either the MSX parallel printer port or an MSX RS-232C (Intel 8251) interface.
+Open-source suite recreating the **Pioneer PX-7 Palcom** LaserDisc experience on any MSX computer:
 
-Builds two targets from a single shared core (`src/ldctrl_core.inc`):
+- **ROM / RAM extension (`openpalcom.rom` / `opalcom.bin`)** — MSX-BASIC extension implementing Pioneer PX-7 P-BASIC `CALL` / `_` LaserDisc commands and emitting standard **Pioneer Level III RS-232C ASCII commands** (CR-terminated, `0x0D`) over either the MSX parallel printer port or an MSX RS-232C (Intel 8251) interface.
+- **MCU bridge (`bridge/openpalcom-bridge/`)** — Centronics parallel-to-USB-serial bridge firmware for Arduino Uno/Nano (5V) and Raspberry Pi Pico / Pico 2 (3.3V with level shifters).
+- **Raspberry Pi player (`rpi/openpalcom-laserdeck.py`)** — Dual-pipeline GStreamer player, live MSX superimpose compositor, and Palcom FSK remodulator.
+- **Fast-boot Pi SD image (`rpi-image/`)** — Minimal read-only Buildroot 2026.02.3 appliance image for Raspberry Pi 4/5.
 
-- **`target/ldrom.rom`** — 16 KB MSX Cartridge ROM (`0x4000`–`0x7FFF`) with standard `"AB"` header, native `STATEMENT` handler, and `SLTWRK` per-slot RAM workspace.
-- **`target/ldctrl.bin`** — MSX `BLOAD ...,R` RAM-resident binary (`0xC000`) hooking `H.GONE` (`0xFF43`) to intercept both `CALL` (`0xCA`) and `_` (`0x5F`) statements. Safe to reload (idempotent hook installation; preserves state across re-`BLOAD`).
+The MSX extension builds two targets from a single shared core (`src/openpalcom_core.inc`):
+
+- **`target/openpalcom.rom`** — 16 KB MSX Cartridge ROM (`0x4000`–`0x7FFF`) with standard `"AB"` header, native `STATEMENT` handler, and `SLTWRK` per-slot RAM workspace.
+- **`target/opalcom.bin`** — MSX `BLOAD ...,R` RAM-resident binary (`0xC000`, MSX-DOS 8.3-compatible filename) hooking `H.GONE` (`0xFF43`) to intercept both `CALL` (`0xCA`) and `_` (`0x5F`) statements. Safe to reload (idempotent hook installation; preserves state across re-`BLOAD`).
 
 ---
 
@@ -14,9 +19,9 @@ Builds two targets from a single shared core (`src/ldctrl_core.inc`):
 Requires Docker with the `rfocosi/msx-sdcc-toolchain:latest` image (which provides `sdasm` / `sdasz80` / `sdcc` / `objcopy`).
 
 ```bash
-make all     # Builds target/ldrom.rom and target/ldctrl.bin
-make rom     # Builds target/ldrom.rom only
-make bin     # Builds target/ldctrl.bin only
+make all     # Builds target/openpalcom.rom and target/opalcom.bin
+make rom     # Builds target/openpalcom.rom only
+make bin     # Builds target/opalcom.bin only
 make test    # Builds both and runs headless openMSX verification
 make clean   # Removes build/* and target/*
 ```
@@ -25,15 +30,15 @@ make clean   # Removes build/* and target/*
 
 ## Usage
 
-### Option 1: Cartridge ROM (`target/ldrom.rom`)
+### Option 1: Cartridge ROM (`target/openpalcom.rom`)
 
 Load directly into a cartridge slot (no RAM reservation required):
 
 ```bash
-openmsx -carta target/ldrom.rom -script printer.tcl
+openmsx -carta target/openpalcom.rom -script printer.tcl
 ```
 
-### Option 2: RAM Binary (`target/ldctrl.bin`)
+### Option 2: RAM Binary (`target/opalcom.bin`)
 
 Start openMSX with `target/` mounted as disk A on a Disk-BASIC machine (without `-carta` so the RAM hook handles `CALL` / `_` directly):
 
@@ -45,7 +50,7 @@ Reserve high RAM below `0xC000` before loading from disk:
 
 ```basic
 CLEAR 200,&HBFFF
-BLOAD "LDCTRL.BIN",R
+BLOAD "OPALCOM.BIN",R
 ```
 
 Both formats expose the exact same `CALL` / `_` commands (`_SEARCH(12000)` is equivalent to `CALL SEARCH(12000)`).
@@ -121,7 +126,7 @@ Unrecognized `CALL` / `_` names chain cleanly back to MSX-BASIC (other cartridge
 
 ## Verification
 
-`test/verify_openmsx.py` runs headless openMSX (with `printerport logger`) against both `target/ldrom.rom` (Toshiba HX-10, MSX1) and `target/ldctrl.bin` (Yamaha YIS-805-128R2, MSX2 + Disk-BASIC, loaded twice to verify idempotency), asserting:
+`test/verify_openmsx.py` runs headless openMSX (with `printerport logger`) against both `target/openpalcom.rom` (Toshiba HX-10, MSX1) and `target/opalcom.bin` (Yamaha YIS-805-128R2, MSX2 + Disk-BASIC, loaded twice to verify idempotency), asserting:
 
 - Binary headers and sizes (`16384` bytes for `.rom`, exact `0xFE` span for `.bin`)
 - Exact byte-for-byte 99-byte Pioneer RS-232C command log across both targets
@@ -134,22 +139,27 @@ Unrecognized `CALL` / `_` names chain cleanly back to MSX-BASIC (other cartridge
 ```
 Makefile                # Build and test targets
 src/
-  ldctrl_core.inc       # Shared P-BASIC parser, translator, and I/O routines
-  ldrom.asm / .params   # 16 KB MSX cartridge ROM wrapper
-  ldctrl.asm / .params  # H.GONE RAM binary wrapper (BLOAD ...,R)
+  openpalcom_core.inc         # Shared P-BASIC parser, translator, and I/O routines
+  openpalcom_rom.asm / .params # 16 KB MSX cartridge ROM wrapper (openpalcom.rom)
+  openpalcom_bin.asm / .params # H.GONE RAM binary wrapper (opalcom.bin)
 bridge/
-  msx_ld_bridge/        # Arduino Centronics parallel-to-USB-serial bridge
-  README.md             # 14-pin MSX wiring, 5V safety, and flashing guide
+  openpalcom-bridge/          # Arduino/RP2040/RP2350 Centronics-to-USB-serial bridge
+  README.md                   # 14-pin MSX wiring, 5V safety, and flashing guide
 rpi/
-  msx-ld-player.py      # Raspberry Pi 4/5 LD player & video compositor CLI
-  ld_player/            # Protocol parser, controller, GStreamer/mpv backends
-  README.md             # RPi setup, lossless stereo FSK prep, tuning guide
+  openpalcom-laserdeck.py     # Raspberry Pi 4/5 LD player & video compositor CLI
+  openpalcom-extract.py       # Palcom FM cassette extractor / remodulator CLI
+  openpalcom_laserdeck/       # Protocol parser, controller, GStreamer/mpv backends
+  README.md                   # RPi setup, lossless stereo FSK prep, tuning guide
 rpi-image/
-  build.sh              # Buildroot 2026.02.3 Docker builder for Pi 4/5 SD image
-  README.md             # Fast-boot SquashFS + exFAT image layout & flashing guide
+  build.sh                    # Buildroot 2026.02.3 Docker builder for Pi 4/5 SD image
+  README.md                   # Fast-boot SquashFS + exFAT image layout & flashing guide
 test/
-  verify_openmsx.py     # Headless openMSX end-to-end test suite
-  test_rpi_controller.py# RPi controller, mpv IPC, and GStreamer tests
-  test_bridge_logic.cpp # Host C++ tests for bridge ring buffer & BUSY sync
-archive/                # Legacy prototypes and LDCTRL_legacy.ASM
+  verify_openmsx.py           # Headless openMSX end-to-end test suite
+  test_rpi_controller.py      # RPi controller, mpv IPC, and GStreamer tests
+  test_bridge_logic.cpp       # Host C++ tests for bridge ring buffer & BUSY sync
+archive/                      # Legacy prototypes and LDCTRL_legacy.ASM
 ```
+
+---
+
+*Independent open-source project; not affiliated with Pioneer Corporation.*

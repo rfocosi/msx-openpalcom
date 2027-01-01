@@ -1,0 +1,203 @@
+#!/bin/sh
+set -u
+
+export HOME=/lddata
+export XDG_RUNTIME_DIR="/tmp/openpalcom-run"
+export LIBSEAT_BACKEND=seatd
+mkdir -p "${XDG_RUNTIME_DIR}"
+chmod 700 "${XDG_RUNTIME_DIR}"
+
+CONF="/lddata/laserdeck.conf"
+
+# Defaults (all editable in /lddata/laserdeck.conf)
+VIDEO="auto"
+CHAPTERS="auto"
+CAPTURE="auto"
+SERIAL="auto"
+BAUD="auto"
+WIDTH="720"
+HEIGHT="480"
+FPS="29.97"
+KEY_THRESHOLD="0.08"
+USE_GL="1"
+CAS_AUDIO_SINK="auto"
+CAS_REMOD="1"
+CAS_BAUD="2400"
+EXTRA_ARGS=""
+
+if [ -f "${CONF}" ]; then
+    while IFS='=' read -r key val; do
+        case "${key}" in
+            \#*|"") continue ;;
+            VIDEO) VIDEO="$(printf '%s' "${val}" | tr -d '\r')" ;;
+            CHAPTERS) CHAPTERS="$(printf '%s' "${val}" | tr -d '\r')" ;;
+            CAPTURE) CAPTURE="$(printf '%s' "${val}" | tr -d '\r')" ;;
+            SERIAL) SERIAL="$(printf '%s' "${val}" | tr -d '\r')" ;;
+            BAUD) BAUD="$(printf '%s' "${val}" | tr -d '\r')" ;;
+            WIDTH) WIDTH="$(printf '%s' "${val}" | tr -d '\r')" ;;
+            HEIGHT) HEIGHT="$(printf '%s' "${val}" | tr -d '\r')" ;;
+            FPS) FPS="$(printf '%s' "${val}" | tr -d '\r')" ;;
+            KEY_THRESHOLD) KEY_THRESHOLD="$(printf '%s' "${val}" | tr -d '\r')" ;;
+            USE_GL) USE_GL="$(printf '%s' "${val}" | tr -d '\r')" ;;
+            CAS_AUDIO_SINK) CAS_AUDIO_SINK="$(printf '%s' "${val}" | tr -d '\r')" ;;
+            CAS_REMOD) CAS_REMOD="$(printf '%s' "${val}" | tr -d '\r')" ;;
+            CAS_BAUD) CAS_BAUD="$(printf '%s' "${val}" | tr -d '\r')" ;;
+            EXTRA_ARGS) EXTRA_ARGS="$(printf '%s' "${val}" | tr -d '\r')" ;;
+        esac
+    done < "${CONF}"
+fi
+
+find_first_video() {
+    dir="$1"
+    [ -d "${dir}" ] || return 1
+    for f in "${dir}"/*.mkv "${dir}"/*.mp4 "${dir}"/*.ogv "${dir}"/*.webm "${dir}"/*.avi \
+             "${dir}"/*.MKV "${dir}"/*.MP4 "${dir}"/*.OGV "${dir}"/*.WEBM "${dir}"/*.AVI; do
+        if [ -f "${f}" ]; then
+            printf '%s' "${f}"
+            return 0
+        fi
+    done
+    return 1
+}
+
+resolve_video() {
+    if [ "${VIDEO}" != "auto" ] && [ -n "${VIDEO}" ] && [ -f "${VIDEO}" ]; then
+        printf '%s' "${VIDEO}"
+        return 0
+    fi
+    # Prefer USB flash drives over SD card
+    for mnt in /media/usb/*; do
+        [ -d "${mnt}" ] || continue
+        if find_first_video "${mnt}/discs" || find_first_video "${mnt}"; then
+            return 0
+        fi
+    done
+    # Fall back to SD card /lddata/discs/
+    if find_first_video "/lddata/discs"; then
+        return 0
+    fi
+    return 1
+}
+
+# Wait cleanly until a LaserDisc video file is available on USB or SD card
+VIDEO_PATH=""
+WAIT_MSG_SHOWN=0
+while true; do
+    VIDEO_PATH="$(resolve_video || true)"
+    [ -n "${VIDEO_PATH}" ] && break
+    if [ "${WAIT_MSG_SHOWN}" -eq 0 ]; then
+        chvt 1 2>/dev/null || true
+        if [ -w /dev/tty1 ]; then
+            printf '\033[2J\033[H\n\n' > /dev/tty1
+            printf '  OpenPalcom LaserDeck\n' > /dev/tty1
+            printf '  --------------------\n\n' > /dev/tty1
+            printf '  No LaserDisc video found yet.\n' > /dev/tty1
+            printf '  Insert a USB stick with a video (.mkv/.mp4/.ogv/.webm)\n' > /dev/tty1
+            printf '  or place files in LDDATA/discs/ on the SD card.\n' > /dev/tty1
+        fi
+        WAIT_MSG_SHOWN=1
+    fi
+    sleep 2
+done
+
+# Optional sibling chapters.json
+CHAPTERS_PATH=""
+if [ "${CHAPTERS}" = "auto" ]; then
+    CAND="$(dirname "${VIDEO_PATH}")/chapters.json"
+    [ -f "${CAND}" ] && CHAPTERS_PATH="${CAND}"
+elif [ "${CHAPTERS}" != "none" ] && [ -f "${CHAPTERS}" ]; then
+    CHAPTERS_PATH="${CHAPTERS}"
+fi
+
+# Capture device auto-detection
+CAPTURE_ARG="none"
+if [ "${CAPTURE}" = "auto" ]; then
+    if [ -e /dev/openpalcom-capture ]; then
+        CAPTURE_ARG="/dev/openpalcom-capture"
+    elif [ -e /dev/video0 ]; then
+        CAPTURE_ARG="/dev/video0"
+    fi
+else
+    CAPTURE_ARG="${CAPTURE}"
+fi
+
+# Command input auto-detection (serial bridge preferred, fallback to /tmp/openpalcom-laserdeck.cmd)
+SERIAL_DEV=""
+if [ "${SERIAL}" = "auto" ]; then
+    if [ -e /dev/openpalcom-bridge ]; then
+        SERIAL_DEV="/dev/openpalcom-bridge"
+    elif [ -e /dev/ttyACM0 ]; then
+        SERIAL_DEV="/dev/ttyACM0"
+    elif [ -e /dev/ttyUSB0 ]; then
+        SERIAL_DEV="/dev/ttyUSB0"
+    fi
+elif [ "${SERIAL}" != "none" ] && [ -e "${SERIAL}" ]; then
+    SERIAL_DEV="${SERIAL}"
+fi
+
+# Baud rate auto-detection
+BAUD_VAL="${BAUD}"
+if [ "${BAUD_VAL}" = "auto" ]; then
+    RESOLVED_DEV="${SERIAL_DEV}"
+    [ -L "${SERIAL_DEV}" ] && RESOLVED_DEV="$(readlink -f "${SERIAL_DEV}" 2>/dev/null || echo "${SERIAL_DEV}")"
+    case "${RESOLVED_DEV}" in
+        *ttyACM*) BAUD_VAL="115200" ;;
+        *) BAUD_VAL="4800" ;;
+    esac
+fi
+
+# Cassette FSK audio sink auto-detection
+CAS_SINK_ARG=""
+if [ "${CAS_AUDIO_SINK}" = "auto" ]; then
+    if [ -r /proc/asound/cards ]; then
+        USB_CARD="$(sed -n '/vc4hdmi/d; /Headphones/d; s/^[[:space:]]*\([0-9][0-9]*\) \[.*/\1/p' /proc/asound/cards | head -n 1)"
+        HP_CARD="$(sed -n 's/^[[:space:]]*\([0-9][0-9]*\) \[Headphones.*\].*/\1/p' /proc/asound/cards | head -n 1)"
+        if [ -n "${USB_CARD}" ]; then
+            CAS_SINK_ARG="alsasink device=plughw:${USB_CARD},0"
+        elif [ -n "${HP_CARD}" ]; then
+            CAS_SINK_ARG="alsasink device=plughw:${HP_CARD},0"
+        fi
+    fi
+elif [ "${CAS_AUDIO_SINK}" != "none" ] && [ -n "${CAS_AUDIO_SINK}" ]; then
+    CAS_SINK_ARG="${CAS_AUDIO_SINK}"
+fi
+
+set -- /opt/openpalcom-laserdeck/openpalcom-laserdeck.py \
+    --video "${VIDEO_PATH}" \
+    --capture "${CAPTURE_ARG}" \
+    --width "${WIDTH}" \
+    --height "${HEIGHT}" \
+    --fps "${FPS}" \
+    --key-threshold "${KEY_THRESHOLD}"
+
+if [ -n "${SERIAL_DEV}" ]; then
+    set -- "$@" --serial "${SERIAL_DEV}" --baud "${BAUD_VAL}"
+else
+    : > /tmp/openpalcom-laserdeck.cmd
+    set -- "$@" --file /tmp/openpalcom-laserdeck.cmd
+fi
+
+if [ -n "${CHAPTERS_PATH}" ]; then
+    set -- "$@" --chapters "${CHAPTERS_PATH}"
+fi
+
+if [ -n "${CAS_SINK_ARG}" ]; then
+    set -- "$@" --cas-audio-sink "${CAS_SINK_ARG}"
+    if [ "${CAS_REMOD}" = "1" ]; then
+        set -- "$@" --cas-remod --cas-baud "${CAS_BAUD}"
+    fi
+fi
+
+# shellcheck disable=SC2086
+if [ -n "${EXTRA_ARGS}" ]; then
+    set -- "$@" ${EXTRA_ARGS}
+fi
+
+if [ "${USE_GL}" = "1" ] && command -v cage >/dev/null 2>&1; then
+    export GST_GL_WINDOW=wayland
+    echo "[openpalcom-laserdeck] Launching (cage/wayland GLES2): python3 $*" > /tmp/openpalcom-laserdeck.log
+    exec cage -s -- python3 "$@" >> /tmp/openpalcom-laserdeck.log 2>&1
+else
+    echo "[openpalcom-laserdeck] Launching (kmssink fallback): python3 $*" > /tmp/openpalcom-laserdeck.log
+    exec python3 "$@" --no-gl --video-sink kmssink >> /tmp/openpalcom-laserdeck.log 2>&1
+fi

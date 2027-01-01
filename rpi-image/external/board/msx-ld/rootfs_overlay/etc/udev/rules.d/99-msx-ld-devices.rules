@@ -1,4 +1,0 @@
-# Stable symlinks for MSX LaserDisc command bridge and USB V4L2 capture card
-SUBSYSTEM=="tty", KERNEL=="ttyACM[0-9]*", ENV{ID_BUS}=="usb", SYMLINK+="msx-ld-bridge"
-SUBSYSTEM=="tty", KERNEL=="ttyUSB[0-9]*", ENV{ID_BUS}=="usb", SYMLINK+="msx-ld-bridge"
-SUBSYSTEM=="video4linux", ENV{ID_BUS}=="usb", ATTR{index}=="0", SYMLINK+="msx-capture"

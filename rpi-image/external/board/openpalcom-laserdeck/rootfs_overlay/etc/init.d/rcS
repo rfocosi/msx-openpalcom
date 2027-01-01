@@ -1,0 +1,121 @@
+#!/bin/sh
+export PATH=/sbin:/bin:/usr/sbin:/usr/bin
+export HOME=/lddata
+
+# 1. Mount core virtual filesystems
+mount -t proc proc /proc 2>/dev/null || true
+mount -t sysfs sysfs /sys 2>/dev/null || true
+mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+mkdir -p /dev/pts /dev/shm /tmp /run /var/run
+mount -t devpts devpts /dev/pts 2>/dev/null || true
+mount -t tmpfs tmpfs /dev/shm 2>/dev/null || true
+chmod 1777 /dev/shm
+mount -t tmpfs tmpfs /tmp 2>/dev/null || true
+chmod 1777 /tmp
+mount -t tmpfs tmpfs /run 2>/dev/null || true
+
+[ -f /etc/hostname ] && hostname -F /etc/hostname 2>/dev/null || true
+
+if [ -f /etc/shadow.default ] && [ ! -f /tmp/shadow ]; then
+    cp /etc/shadow.default /tmp/shadow
+    chmod 600 /tmp/shadow
+fi
+
+# Silence kernel console messages
+echo 0 > /proc/sys/kernel/printk 2>/dev/null || true
+
+# 2. Start eudev so DRM, V4L2 capture, USB serial, USB audio, and USB drives appear
+/sbin/udevd --daemon
+/sbin/udevadm trigger --type=subsystems --action=add
+/sbin/udevadm trigger --type=devices --action=add
+/sbin/udevadm settle --timeout=3
+
+# Load vc4/v3d DRM drivers and wait up to 5s for /dev/dri/card*
+modprobe vc4 2>/dev/null || true
+modprobe v3d 2>/dev/null || true
+i=0
+while ! ls /dev/dri/card* >/dev/null 2>&1 && [ "$i" -lt 100 ]; do
+    usleep 50000 2>/dev/null || sleep 1
+    i=$((i + 1))
+done
+
+# Ensure group rw perms for non-root 'openpalcom' user on early device nodes
+find /dev/snd -type c -exec chgrp audio {} + -exec chmod 0660 {} + 2>/dev/null || true
+find /dev/dri -type c -exec chgrp video {} + -exec chmod 0660 {} + 2>/dev/null || true
+find /dev/input -type c -exec chgrp input {} + -exec chmod 0660 {} + 2>/dev/null || true
+for dev in /dev/video* /dev/fb*; do
+    [ -e "${dev}" ] && chgrp video "${dev}" 2>/dev/null && chmod 0660 "${dev}" 2>/dev/null || true
+done
+for dev in /dev/ttyACM* /dev/ttyUSB*; do
+    [ -e "${dev}" ] && chgrp dialout "${dev}" 2>/dev/null && chmod 0660 "${dev}" 2>/dev/null || true
+done
+
+# 3. Start seatd so non-root 'openpalcom' can run cage (Wayland kiosk)
+if [ -x /usr/bin/seatd ]; then
+    /usr/bin/seatd -g video -l error >/tmp/seatd.log 2>&1 &
+    i=0
+    while [ ! -S /run/seatd.sock ] && [ "$i" -lt 40 ]; do
+        usleep 50000 2>/dev/null || sleep 1
+        i=$((i + 1))
+    done
+fi
+
+# 4. Expand LDDATA to full SD card (exFAT) on first boot and mount at /lddata
+[ -x /usr/libexec/expand-lddata.sh ] && /usr/libexec/expand-lddata.sh || true
+mkdir -p /lddata
+if [ -b /dev/mmcblk0p3 ]; then
+    mount -t exfat -o rw,noatime,utf8,uid=1000,gid=1000,umask=0022 /dev/mmcblk0p3 /lddata 2>/dev/null || \
+    mount -t vfat -o rw,noatime,flush,utf8,shortname=mixed,uid=1000,gid=1000,umask=0022 /dev/mmcblk0p3 /lddata 2>/dev/null || true
+fi
+
+# 5. Route ALSA to the active HDMI port (Pi 4/5 dual-HDMI) and unmute PCM
+ALSA_CARD=""
+HDMI1_CONN=0
+HDMI2_CONN=0
+for st in /sys/class/drm/card*-HDMI-A-1/status; do
+    [ -f "${st}" ] && grep -qx "connected" "${st}" 2>/dev/null && HDMI1_CONN=1
+done
+for st in /sys/class/drm/card*-HDMI-A-2/status; do
+    [ -f "${st}" ] && grep -qx "connected" "${st}" 2>/dev/null && HDMI2_CONN=1
+done
+if [ -r /proc/asound/cards ]; then
+    if [ "${HDMI2_CONN}" -eq 1 ] && [ "${HDMI1_CONN}" -eq 0 ]; then
+        ALSA_CARD="$(sed -n 's/^[[:space:]]*\([0-9][0-9]*\) \[vc4hdmi1.*\].*/\1/p' /proc/asound/cards | head -n 1)"
+    fi
+    if [ -z "${ALSA_CARD}" ]; then
+        ALSA_CARD="$(sed -n 's/^[[:space:]]*\([0-9][0-9]*\) \[vc4hdmi0.*\].*/\1/p' /proc/asound/cards | head -n 1)"
+    fi
+    if [ -z "${ALSA_CARD}" ]; then
+        ALSA_CARD="$(sed -n 's/^[[:space:]]*\([0-9][0-9]*\) \[vc4hdmi.*\].*/\1/p' /proc/asound/cards | head -n 1)"
+    fi
+fi
+[ -n "${ALSA_CARD}" ] || ALSA_CARD="0"
+cat > /tmp/asound.conf <<EOF
+defaults.pcm.card ${ALSA_CARD}
+defaults.pcm.device 0
+defaults.ctl.card ${ALSA_CARD}
+EOF
+if command -v amixer >/dev/null 2>&1; then
+    amixer -q -c "${ALSA_CARD}" sset PCM 100% unmute 2>/dev/null || true
+fi
+
+# Optional 256 MB LZ4 zram swap safety net (zero SD writes)
+if modprobe zram 2>/dev/null && [ -e /sys/block/zram0/disksize ] && [ -b /dev/zram0 ]; then
+    echo lz4 > /sys/block/zram0/comp_algorithm 2>/dev/null || true
+    echo 268435456 > /sys/block/zram0/disksize 2>/dev/null && \
+        mkswap /dev/zram0 >/dev/null 2>&1 && \
+        swapon /dev/zram0 2>/dev/null || true
+fi
+
+# 6. Start background networking (Ethernet + optional Wi-Fi + optional SSH)
+if [ -x /usr/libexec/openpalcom-net.sh ]; then
+    /usr/libexec/openpalcom-net.sh >/tmp/net.log 2>&1 &
+fi
+
+# 7. Run openpalcom-laserdeck-launch in a resilient loop (recovers if USB devices are replugged)
+while true; do
+    if [ -x /usr/bin/openpalcom-laserdeck-launch ]; then
+        su -s /bin/sh openpalcom -c /usr/bin/openpalcom-laserdeck-launch || true
+    fi
+    sleep 2
+done

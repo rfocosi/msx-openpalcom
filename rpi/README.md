@@ -1,17 +1,17 @@
-# Raspberry Pi MSX LaserDisc Player & Compositor
+# OpenPalcom LaserDeck — Raspberry Pi Player & Compositor
 
-Plays a LaserDisc video file on a **Raspberry Pi 4 or 5**, composites a live **MSX USB video capture** feed on top (with real-time black-key superimposing), and interprets **Pioneer Level III RS-232C commands** emitted by `ldrom.rom` / `ldctrl.bin`.
+Plays a LaserDisc video file on a **Raspberry Pi 4 or 5**, composites a live **MSX USB video capture** feed on top (with real-time black-key superimposing), and interprets **Pioneer Level III RS-232C commands** emitted by `openpalcom.rom` / `opalcom.bin`.
 
 ---
 
 ## Architecture
 
 ```
-MSX (ldrom.rom / ldctrl.bin)
+MSX (openpalcom.rom / opalcom.bin)
  ├── Video Out ──────────► USB Capture (V4L2 /dev/video0) ──┐
  │                                                          ├──► GStreamer Dual-Pipeline ──► HDMI
  └── Printer / RS-232C ──► Arduino USB-Serial / USB-RS232 ──┤     (GLSL black-key overlay)
-                           └──► ld_player daemon ───────────┘
+                           └──► openpalcom_laserdeck ───────┘
 ```
 
 - **Decoupled dual pipeline (`gstreamer` backend):** Pausing, seeking, or rejecting the LaserDisc video never freezes or interrupts the live MSX screen.
@@ -69,7 +69,7 @@ Real Pioneer Palcom LaserDiscs (e.g. *Badlands*) encode their Right-channel data
 Add `--cas-remod` (and optionally `--cas-baud 1200|2400`) to decode the Palcom FM track on startup and play a clean, re-modulated standard MSX cassette WAV to `--cas-audio-sink` whenever `CALL LD` / `CALL LD(2)` sends `LD\r`:
 
 ```bash
-python3 rpi/msx-ld-player.py \
+python3 rpi/openpalcom-laserdeck.py \
   --video .local/badlands.ogv \
   --capture /dev/video0 \
   --serial /dev/ttyACM0 --baud 115200 \
@@ -77,10 +77,10 @@ python3 rpi/msx-ld-player.py \
   --cas-remod --cas-baud 2400
 ```
 
-You can also inspect or extract the embedded MSX program standalone with `rpi/msx-ld-extract.py`:
+You can also inspect or extract the embedded MSX program standalone with `rpi/openpalcom-extract.py`:
 
 ```bash
-python3 rpi/msx-ld-extract.py .local/badlands.ogv \
+python3 rpi/openpalcom-extract.py .local/badlands.ogv \
   --out-cas badlands.cas \
   --out-wav badlands_msx.wav --baud 2400
 ```
@@ -102,7 +102,7 @@ Optional `chapters.json` mapping Pioneer chapter numbers to start frames:
 ### 1. Raspberry Pi 4/5 with USB Capture + Arduino USB-Serial Bridge
 
 ```bash
-python3 rpi/msx-ld-player.py \
+python3 rpi/openpalcom-laserdeck.py \
   --video ld_fast.mkv \
   --capture /dev/video0 \
   --serial /dev/ttyACM0 --baud 115200 \
@@ -114,7 +114,7 @@ python3 rpi/msx-ld-player.py \
 ### 2. Raspberry Pi with MSX RS-232C Cartridge + USB-to-RS232 Adapter
 
 ```bash
-python3 rpi/msx-ld-player.py \
+python3 rpi/openpalcom-laserdeck.py \
   --video ld_fast.mp4 \
   --capture /dev/video0 \
   --serial /dev/ttyUSB0 --baud 4800
@@ -124,18 +124,18 @@ python3 rpi/msx-ld-player.py \
 
 ```bash
 # Terminal 1: dry-run logger
-python3 rpi/msx-ld-player.py --backend dryrun --file printer.log --from-start
+python3 rpi/openpalcom-laserdeck.py --backend dryrun --file printer.log --from-start
 
 # Terminal 2: live video test capturing the real openMSX X11 window as MSX overlay
 # (start openMSX first; type COLOR 15,1,1 in MSX BASIC so black keys transparent over LD video)
-GST_GL_WINDOW=x11 python3 rpi/msx-ld-player.py \
+GST_GL_WINDOW=x11 python3 rpi/openpalcom-laserdeck.py \
   --video ld_fast.mp4 \
   --capture x11:openMSX \
-  --window-title "MSX LaserDisc Player" \
+  --window-title "OpenPalcom LaserDeck" \
   --file printer.log --from-start
 
 # Alternative: dummy GStreamer moving-ball overlay (--capture test) or LD-only (--capture none)
-python3 rpi/msx-ld-player.py \
+python3 rpi/openpalcom-laserdeck.py \
   --video ld_fast.mp4 \
   --capture test \
   --file printer.log --from-start

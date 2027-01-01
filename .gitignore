@@ -1,6 +1,7 @@
 # Build outputs & MSX binaries
 target/
 build/
+bridge/*/build/
 *.bin
 *.BIN
 *.rom

@@ -1,7 +1,0 @@
-# Group rw access for non-root 'msxld' user (video, audio, dialout, input)
-SUBSYSTEM=="sound", GROUP="audio", MODE="0660"
-SUBSYSTEM=="drm", GROUP="video", MODE="0660"
-SUBSYSTEM=="graphics", GROUP="video", MODE="0660"
-SUBSYSTEM=="video4linux", GROUP="video", MODE="0660"
-SUBSYSTEM=="input", GROUP="input", MODE="0660"
-SUBSYSTEM=="tty", KERNEL=="ttyACM[0-9]*|ttyUSB[0-9]*", GROUP="dialout", MODE="0660"

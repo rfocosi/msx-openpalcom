@@ -4,9 +4,9 @@
 #include <cstring>
 #include <string>
 
-#include "../bridge/msx_ld_bridge/bridge_logic.h"
+#include "../bridge/openpalcom-bridge/bridge_logic.h"
 
-using msx_ld::BridgeLogic;
+using openpalcom_bridge::BridgeLogic;
 
 static void push_str(BridgeLogic &b, const char *s, uint32_t now_ms = 0) {
     while (*s) {

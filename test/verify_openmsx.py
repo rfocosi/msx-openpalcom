@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Headless openMSX end-to-end verification for ldrom.rom and ldctrl.bin."""
+"""Headless openMSX end-to-end verification for openpalcom.rom and opalcom.bin."""
 
 import os
 import subprocess
@@ -300,74 +300,74 @@ def run_cas_boot_case(
 
 
 def main() -> int:
-    rom_path = TARGET / "ldrom.rom"
-    bin_path = TARGET / "ldctrl.bin"
+    rom_path = TARGET / "openpalcom.rom"
+    bin_path = TARGET / "opalcom.bin"
     if not rom_path.exists() or not bin_path.exists():
-        print("ERROR: Build target/ldrom.rom and target/ldctrl.bin first (`make all`).")
+        print("ERROR: Build target/openpalcom.rom and target/opalcom.bin first (`make all`).")
         return 1
 
     # 1. Verify binary headers & sizes
     rom_bytes = rom_path.read_bytes()
     bin_bytes = bin_path.read_bytes()
-    assert len(rom_bytes) == 16384, f"ldrom.rom size {len(rom_bytes)} != 16384"
-    assert rom_bytes[:2] == b"AB", f"ldrom.rom missing AB header: {rom_bytes[:2]!r}"
-    assert bin_bytes[0] == 0xFE, f"ldctrl.bin missing 0xFE header: {bin_bytes[0]:#x}"
+    assert len(rom_bytes) == 16384, f"openpalcom.rom size {len(rom_bytes)} != 16384"
+    assert rom_bytes[:2] == b"AB", f"openpalcom.rom missing AB header: {rom_bytes[:2]!r}"
+    assert bin_bytes[0] == 0xFE, f"opalcom.bin missing 0xFE header: {bin_bytes[0]:#x}"
     b_start = int.from_bytes(bin_bytes[1:3], "little")
     b_end = int.from_bytes(bin_bytes[3:5], "little")
-    assert len(bin_bytes) == (b_end - b_start + 1) + 7, "ldctrl.bin size mismatch vs header"
-    print(f"[PASS] Header check: ldrom.rom=16384B, ldctrl.bin={len(bin_bytes)}B (0x{b_start:04X}-0x{b_end:04X})")
+    assert len(bin_bytes) == (b_end - b_start + 1) + 7, "opalcom.bin size mismatch vs header"
+    print(f"[PASS] Header check: openpalcom.rom=16384B, opalcom.bin={len(bin_bytes)}B (0x{b_start:04X}-0x{b_end:04X})")
 
     # 2. Verify Cartridge ROM on MSX1
     rom_wire, rom_screen = run_openmsx_case(
-        "ldrom.rom (Toshiba HX-10)",
+        "openpalcom.rom (Toshiba HX-10)",
         "Toshiba_HX-10",
         ["-carta", str(rom_path)],
         [],
         boot_wait_s=8.0,
     )
-    ok_rom = verify_result("ldrom.rom", rom_wire, rom_screen)
+    ok_rom = verify_result("openpalcom.rom", rom_wire, rom_screen)
 
     # 3. Verify RAM BIN on MSX2 Disk-BASIC (with double BLOAD for idempotency)
     bin_wire, bin_screen = run_openmsx_case(
-        "ldctrl.bin (Yamaha YIS-805-128R2)",
+        "opalcom.bin (Yamaha YIS-805-128R2)",
         "Yamaha_YIS-805-128R2",
         ["-diska", str(TARGET)],
         [
             "CLEAR 200,&HBFFF",
-            'BLOAD"LDCTRL.BIN",R',
-            'BLOAD"LDCTRL.BIN",R',
+            'BLOAD"OPALCOM.BIN",R',
+            'BLOAD"OPALCOM.BIN",R',
         ],
         boot_wait_s=12.0,
     )
-    ok_bin = verify_result("ldctrl.bin", bin_wire, bin_screen)
+    ok_bin = verify_result("opalcom.bin", bin_wire, bin_screen)
 
     # 4. Verify end-to-end CALL LD cassette boot on both ROM and BIN
     expected_cas_wire = b"LD\rPL\rFR777SE\r"
     rom_cas_wire, rom_cas_scr = run_cas_boot_case(
-        "ldrom.rom CALL LD cassette boot",
+        "openpalcom.rom CALL LD cassette boot",
         "Toshiba_HX-10",
         ["-carta", str(rom_path)],
         [],
         boot_wait_s=8.0,
     )
     ok_rom_cas = rom_cas_wire == expected_cas_wire
-    print(f"\n=== Cassette Boot: ldrom.rom ===")
+    print(f"\n=== Cassette Boot: openpalcom.rom ===")
     print(f"  [{'PASS' if ok_rom_cas else 'FAIL'}] wire={rom_cas_wire!r} (expected {expected_cas_wire!r})")
     if not ok_rom_cas:
         print(rom_cas_scr)
 
     bin_cas_wire, bin_cas_scr = run_cas_boot_case(
-        "ldctrl.bin CALL LD cassette boot",
+        "opalcom.bin CALL LD cassette boot",
         "Yamaha_YIS-805-128R2",
         ["-diska", str(TARGET)],
         [
             "CLEAR 200,&HBFFF",
-            'BLOAD"LDCTRL.BIN",R',
+            'BLOAD"OPALCOM.BIN",R',
         ],
         boot_wait_s=12.0,
     )
     ok_bin_cas = bin_cas_wire == expected_cas_wire
-    print(f"\n=== Cassette Boot: ldctrl.bin ===")
+    print(f"\n=== Cassette Boot: opalcom.bin ===")
     print(f"  [{'PASS' if ok_bin_cas else 'FAIL'}] wire={bin_cas_wire!r} (expected {expected_cas_wire!r})")
     if not ok_bin_cas:
         print(bin_cas_scr)

@@ -3,14 +3,14 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "${ROOT_DIR}/.." && pwd)"
-IMAGE_NAME="msx-ld-builder"
+IMAGE_NAME="openpalcom-laserdeck-builder"
 HOST_UID="$(id -u)"
 HOST_GID="$(id -g)"
 DL_DIR="${BR2_DL_DIR:-${ROOT_DIR}/dl}"
 
 mkdir -p "${DL_DIR}" "${ROOT_DIR}/output"
 
-echo "[msx-ld-image] Building Docker image (${IMAGE_NAME})..."
+echo "[openpalcom-laserdeck] Building Docker image (${IMAGE_NAME})..."
 docker build \
     --build-arg UID="${HOST_UID}" \
     --build-arg GID="${HOST_GID}" \
@@ -37,16 +37,16 @@ shift || true
 
 case "${CMD}" in
     build)
-        echo "[msx-ld-image] Configuring msx_ld_rpi64_defconfig..."
-        run_in_container make -C /opt/buildroot O=/work/output BR2_EXTERNAL=/work/external msx_ld_rpi64_defconfig
-        echo "[msx-ld-image] Building image with $(nproc) jobs..."
+        echo "[openpalcom-laserdeck] Configuring openpalcom_laserdeck_rpi64_defconfig..."
+        run_in_container make -C /opt/buildroot O=/work/output BR2_EXTERNAL=/work/external openpalcom_laserdeck_rpi64_defconfig
+        echo "[openpalcom-laserdeck] Building image with $(nproc) jobs..."
         run_in_container make -C /opt/buildroot O=/work/output -j"$(nproc)" "$@"
-        echo "[msx-ld-image] Build complete: ${ROOT_DIR}/output/images/sdcard.img"
+        echo "[openpalcom-laserdeck] Build complete: ${ROOT_DIR}/output/images/sdcard.img"
         ;;
     defconfig)
-        echo "[msx-ld-image] Resolving msx_ld_rpi64_defconfig..."
-        run_in_container make -C /opt/buildroot O=/work/output BR2_EXTERNAL=/work/external msx_ld_rpi64_defconfig "$@"
-        echo "[msx-ld-image] Resolved config: ${ROOT_DIR}/output/.config"
+        echo "[openpalcom-laserdeck] Resolving openpalcom_laserdeck_rpi64_defconfig..."
+        run_in_container make -C /opt/buildroot O=/work/output BR2_EXTERNAL=/work/external openpalcom_laserdeck_rpi64_defconfig "$@"
+        echo "[openpalcom-laserdeck] Resolved config: ${ROOT_DIR}/output/.config"
         ;;
     menuconfig)
         run_in_container make -C /opt/buildroot O=/work/output BR2_EXTERNAL=/work/external menuconfig

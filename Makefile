@@ -7,22 +7,22 @@ ARDUINO_FQBN ?= arduino:avr:uno
 all: rom bin
 
 rom:
-	$(DOCKER_RUN) sdasm ldrom.asm
+	$(DOCKER_RUN) sdasm openpalcom_rom.asm
 
 bin:
-	$(DOCKER_RUN) sdasm ldctrl.asm
+	$(DOCKER_RUN) sdasm openpalcom_bin.asm
 
 bridge:
 	@mkdir -p build/bridge
-	arduino-cli compile --warnings all --fqbn $(ARDUINO_FQBN) --output-dir build/bridge bridge/msx_ld_bridge
+	arduino-cli compile --warnings all --fqbn $(ARDUINO_FQBN) --output-dir build/bridge bridge/openpalcom-bridge
 
 bridge-rp2040:
 	@mkdir -p build/bridge_rp2040
-	arduino-cli compile --warnings all --fqbn rp2040:rp2040:rpipico --output-dir build/bridge_rp2040 bridge/msx_ld_bridge
+	arduino-cli compile --warnings all --fqbn rp2040:rp2040:rpipico --output-dir build/bridge_rp2040 bridge/openpalcom-bridge
 
 bridge-rp2350:
 	@mkdir -p build/bridge_rp2350
-	arduino-cli compile --warnings all --fqbn rp2040:rp2040:rpipico2 --output-dir build/bridge_rp2350 bridge/msx_ld_bridge
+	arduino-cli compile --warnings all --fqbn rp2040:rp2040:rpipico2 --output-dir build/bridge_rp2350 bridge/openpalcom-bridge
 
 test-bridge:
 	@mkdir -p build
@@ -46,4 +46,4 @@ rpi-image:
 	./rpi-image/build.sh build
 
 clean:
-	rm -f build/* target/*
+	rm -rf build/* target/*
