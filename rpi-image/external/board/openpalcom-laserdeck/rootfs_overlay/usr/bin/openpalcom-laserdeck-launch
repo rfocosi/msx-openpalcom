@@ -8,6 +8,7 @@ mkdir -p "${XDG_RUNTIME_DIR}"
 chmod 700 "${XDG_RUNTIME_DIR}"
 
 CONF="/lddata/laserdeck.conf"
+STATE_FILE="/lddata/config/selected_video"
 
 # Defaults (all editable in /lddata/laserdeck.conf)
 VIDEO="auto"
@@ -65,6 +66,14 @@ resolve_video() {
         printf '%s' "${VIDEO}"
         return 0
     fi
+    # Honor persisted LDLOAD selection when VIDEO=auto and file still exists
+    if [ -f "${STATE_FILE}" ]; then
+        SAVED="$(head -n 1 "${STATE_FILE}" 2>/dev/null | tr -d '\r\n')"
+        if [ -n "${SAVED}" ] && [ -f "${SAVED}" ]; then
+            printf '%s' "${SAVED}"
+            return 0
+        fi
+    fi
     # Prefer USB flash drives over SD card
     for mnt in /media/usb/*; do
         [ -d "${mnt}" ] || continue
@@ -81,21 +90,88 @@ resolve_video() {
 
 # Wait cleanly until a LaserDisc video file is available on USB or SD card
 VIDEO_PATH=""
-WAIT_MSG_SHOWN=0
+LAST_SCREEN=""
 while true; do
     VIDEO_PATH="$(resolve_video || true)"
     [ -n "${VIDEO_PATH}" ] && break
-    if [ "${WAIT_MSG_SHOWN}" -eq 0 ]; then
+
+    if grep -q ' /lddata ' /proc/mounts 2>/dev/null; then
+        LDDATA_STATUS="mounted"
+    else
+        LDDATA_STATUS="not mounted"
+    fi
+
+    USB_LIST=""
+    for mnt in /media/usb/*; do
+        [ -d "${mnt}" ] || continue
+        name="$(basename "${mnt}")"
+        if [ -n "${USB_LIST}" ]; then
+            USB_LIST="${USB_LIST}, ${name}"
+        else
+            USB_LIST="${name}"
+        fi
+    done
+    [ -n "${USB_LIST}" ] || USB_LIST="none"
+
+    CAP_STATUS="none"
+    if [ "${CAPTURE}" = "auto" ]; then
+        if [ -e /dev/openpalcom-capture ]; then
+            CAP_STATUS="/dev/openpalcom-capture"
+        elif [ -e /dev/video0 ]; then
+            CAP_STATUS="/dev/video0"
+        fi
+    elif [ -n "${CAPTURE}" ]; then
+        CAP_STATUS="${CAPTURE}"
+    fi
+
+    SER_STATUS="none"
+    if [ "${SERIAL}" = "auto" ]; then
+        if [ -e /dev/openpalcom-bridge ]; then
+            SER_STATUS="/dev/openpalcom-bridge"
+        elif [ -e /dev/ttyACM0 ]; then
+            SER_STATUS="/dev/ttyACM0"
+        elif [ -e /dev/ttyUSB0 ]; then
+            SER_STATUS="/dev/ttyUSB0"
+        fi
+    elif [ -n "${SERIAL}" ]; then
+        SER_STATUS="${SERIAL}"
+    fi
+
+    NET_INFO=""
+    for iface in eth0 wlan0; do
+        ip_addr="$(ip -4 addr show dev "${iface}" 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -n 1)"
+        if [ -n "${ip_addr}" ]; then
+            if [ -n "${NET_INFO}" ]; then
+                NET_INFO="${NET_INFO}, ${iface}=${ip_addr}"
+            else
+                NET_INFO="${iface}=${ip_addr}"
+            fi
+        fi
+    done
+    [ -n "${NET_INFO}" ] || NET_INFO="none"
+
+    SCREEN="$(cat <<EOF
+  OpenPalcom LaserDeck
+  --------------------
+
+  No LaserDisc video found yet.
+
+  LDDATA : ${LDDATA_STATUS}
+  USB    : ${USB_LIST}
+  Capture: ${CAP_STATUS}
+  Serial : ${SER_STATUS}
+  Network: ${NET_INFO}
+
+  Insert a USB stick with a video (.mkv/.mp4/.ogv/.webm)
+  or place files in LDDATA/discs/ on the SD card.
+EOF
+)"
+    if [ "${SCREEN}" != "${LAST_SCREEN}" ]; then
         chvt 1 2>/dev/null || true
         if [ -w /dev/tty1 ]; then
-            printf '\033[2J\033[H\n\n' > /dev/tty1
-            printf '  OpenPalcom LaserDeck\n' > /dev/tty1
-            printf '  --------------------\n\n' > /dev/tty1
-            printf '  No LaserDisc video found yet.\n' > /dev/tty1
-            printf '  Insert a USB stick with a video (.mkv/.mp4/.ogv/.webm)\n' > /dev/tty1
-            printf '  or place files in LDDATA/discs/ on the SD card.\n' > /dev/tty1
+            printf '\033[2J\033[H\n\n%s\n' "${SCREEN}" > /dev/tty1
         fi
-        WAIT_MSG_SHOWN=1
+        LAST_SCREEN="${SCREEN}"
     fi
     sleep 2
 done
@@ -168,7 +244,8 @@ set -- /opt/openpalcom-laserdeck/openpalcom-laserdeck.py \
     --width "${WIDTH}" \
     --height "${HEIGHT}" \
     --fps "${FPS}" \
-    --key-threshold "${KEY_THRESHOLD}"
+    --key-threshold "${KEY_THRESHOLD}" \
+    --state-file "${STATE_FILE}"
 
 if [ -n "${SERIAL_DEV}" ]; then
     set -- "$@" --serial "${SERIAL_DEV}" --baud "${BAUD_VAL}"
@@ -193,10 +270,43 @@ if [ -n "${EXTRA_ARGS}" ]; then
     set -- "$@" ${EXTRA_ARGS}
 fi
 
+chvt 1 2>/dev/null || true
+if [ -w /dev/tty1 ]; then
+    printf '\033[2J\033[H\n\n' > /dev/tty1
+    printf '  Starting OpenPalcom LaserDeck...\n' > /dev/tty1
+    printf '  --------------------------------\n\n' > /dev/tty1
+    printf '  Video  : %s\n' "$(basename "${VIDEO_PATH}")" > /dev/tty1
+    printf '  Capture: %s\n' "${CAPTURE_ARG}" > /dev/tty1
+    printf '  Serial : %s\n' "${SERIAL_DEV:-none}" > /dev/tty1
+    if [ -n "${CAS_SINK_ARG}" ] && [ "${CAS_REMOD}" = "1" ]; then
+        printf '\n  Preparing Palcom FM cassette audio...\n' > /dev/tty1
+    fi
+fi
+
 if [ "${USE_GL}" = "1" ] && command -v cage >/dev/null 2>&1; then
     export GST_GL_WINDOW=wayland
+    export GST_GL_API=gles2
+    export GST_GL_PLATFORM=egl
+    export CAGE_HIDE_CURSOR=1
     echo "[openpalcom-laserdeck] Launching (cage/wayland GLES2): python3 $*" > /tmp/openpalcom-laserdeck.log
-    exec cage -s -- python3 "$@" >> /tmp/openpalcom-laserdeck.log 2>&1
+    START_TS="$(date +%s 2>/dev/null || echo 0)"
+    RC=0
+    cage -s -- python3 "$@" >> /tmp/openpalcom-laserdeck.log 2>&1 || RC=$?
+    if [ "${RC}" -eq 0 ]; then
+        exit 0
+    fi
+    NOW_TS="$(date +%s 2>/dev/null || echo 0)"
+    ELAPSED=$((NOW_TS - START_TS))
+    if [ "${ELAPSED}" -le 15 ]; then
+        echo "[openpalcom-laserdeck] cage/GLES2 exited with ${RC} after ${ELAPSED}s; falling back to kmssink" >> /tmp/openpalcom-laserdeck.log
+        chvt 1 2>/dev/null || true
+        if [ -w /dev/tty1 ]; then
+            printf '\n  GLES2/cage failed (code %s); falling back to kmssink...\n' "${RC}" > /dev/tty1
+        fi
+        python3 "$@" --no-gl --video-sink kmssink >> /tmp/openpalcom-laserdeck.log 2>&1
+        exit $?
+    fi
+    exit "${RC}"
 else
     echo "[openpalcom-laserdeck] Launching (kmssink fallback): python3 $*" > /tmp/openpalcom-laserdeck.log
     exec python3 "$@" --no-gl --video-sink kmssink >> /tmp/openpalcom-laserdeck.log 2>&1

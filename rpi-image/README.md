@@ -67,5 +67,6 @@ sudo dd if=rpi-image/output/images/sdcard.img of=/dev/sdX bs=4M status=progress 
 
 - **Via USB stick (preferred):** Format a USB stick as FAT32 or exFAT and put your `.mkv`/`.mp4`/`.ogv`/`.webm` file (plus optional `chapters.json`) at the root or inside `discs/`. Plug it in before or after boot — USB takes priority over SD.
 - **Via SD card:** Boot once so `LDDATA` auto-expands to exFAT, then copy videos into `LDDATA/discs/` on your PC.
+- **Switching between multiple discs from the MSX:** Use `CALL LDLIST` (shows 10 items per page on the HDMI OSD; calling `CALL LDLIST` again while visible advances pages, `CALL LDLIST(p)` jumps to page `p`, `CALL LDLIST(0)` hides) and `CALL LDLOAD(n)` (hot-swaps to disc `n`, leaves it parked, and persists the choice in `LDDATA/config/selected_video`).
 
 Edit `LDDATA/laserdeck.conf` if you need to override `VIDEO`, `CAPTURE`, `SERIAL`, `BAUD`, `CAS_AUDIO_SINK`, `CAS_REMOD`, `CAS_BAUD`, `KEY_THRESHOLD`, or `USE_GL=0` (switches to CPU `compositor` + `kmssink`).

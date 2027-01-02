@@ -99,6 +99,8 @@ Covers all 18 Pioneer PX-7 P-BASIC commands (core LaserDisc commands active, PX-
 | `CALL LD(2)` | `LD\r` | Start disc from frame 0 and queue `BLOAD"CAS:",R` to load binary from LD audio |
 | `CALL LD(0)` | `PL\r` | Play only (without cassette boot) |
 | `CALL LDRAW("<cmd>")` | `<cmd>\r` | Raw Pioneer Level III RS-232C pass-through (appends `\r` if omitted) |
+| `CALL LDLIST` / `CALL LDLIST(p)` / `CALL LDLIST(0)` | `LDLIST\r` / `LDLIST <p>\r` / `LDLIST 0\r` | Show paginated media list on HDMI OSD (10/page; bare advances page, `0` hides) |
+| `CALL LDLOAD(n)` | `LDLOAD <n>\r` | Hot-swap to media #`n` (left parked, brief OSD confirmation, persisted across reboots) |
 | `CALL LDCFG(0)` | *(prints `1 = Parallel printer port` or `2 = RS-232C`)* | Print active transport via BIOS `CHPUT` (`0x00A2`) |
 | `CALL LDCFG(1)` | *(selects mode 1)* | Parallel printer port via BIOS `LPTOUT` (`0x00A5`) (default) |
 | `CALL LDCFG(2)` | *(selects mode 2)* | MSX RS-232C (Intel 8251 @ `0x80`/`0x81`, 4800 8N1) |
@@ -129,7 +131,7 @@ Unrecognized `CALL` / `_` names chain cleanly back to MSX-BASIC (other cartridge
 `test/verify_openmsx.py` runs headless openMSX (with `printerport logger`) against both `target/openpalcom.rom` (Toshiba HX-10, MSX1) and `target/opalcom.bin` (Yamaha YIS-805-128R2, MSX2 + Disk-BASIC, loaded twice to verify idempotency), asserting:
 
 - Binary headers and sizes (`16384` bytes for `.rom`, exact `0xFE` span for `.bin`)
-- Exact byte-for-byte 140-byte Pioneer RS-232C command log across both targets
+- Exact byte-for-byte 174-byte Pioneer RS-232C command log across both targets
 - `CALL EXTV(A)` sets `A = 1`, `CALL LDCFG(0)` prints `1 = Parallel printer port` / `2 = RS-232C`, `CALL LDCFG(9)` prints `Invalid mode (0-2)`, `CALL UNKNOWN` reports `Syntax error`, and BASIC remains responsive
 
 ---

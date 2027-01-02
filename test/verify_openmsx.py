@@ -41,6 +41,10 @@ BASIC_COMMANDS = [
     'CALL REMOTE(0,"C+C-")',
     'CALL LDRAW("FR2500SM")',
     'CALL LDRAW("60SP"+CHR$(13))',
+    'CALL LDLIST',
+    'CALL LDLIST(2)',
+    'CALL LDLIST(0)',
+    'CALL LDLOAD(1)',
     'CALL DEF UNIV(3,0)',
     'CALL BLIND(0)',
     'CALL LCOPY',
@@ -72,6 +76,10 @@ EXPECTED_WIRE = (
     b"120SP\r30SP\r"
     b"FR2500SM\r"
     b"60SP\r"
+    b"LDLIST\r"
+    b"LDLIST 2\r"
+    b"LDLIST 0\r"
+    b"LDLOAD 1\r"
     b"PL\r"
 )
 

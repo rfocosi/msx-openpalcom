@@ -36,6 +36,9 @@ _BARE_MNEMONICS = {
 # Status queries
 _QUERIES = {"?F", "?C", "?P"}
 
+# OpenPalcom extended commands: LDLIST, LDLIST <page>, LDLOAD <index>
+_EXT_CMD_RE = re.compile(r"^(LDLIST|LDLOAD)(?:\s+(\d+))?$")
+
 
 @dataclass(frozen=True)
 class LDCommand:
@@ -99,5 +102,14 @@ def parse_command(line: str) -> LDCommand | None:
 
     if raw in _BARE_MNEMONICS:
         return LDCommand(mnemonic=raw, raw=raw)
+
+    m = _EXT_CMD_RE.match(raw)
+    if m:
+        mnemonic, num = m.groups()
+        if mnemonic == "LDLOAD":
+            if num is None:
+                return None
+            return LDCommand(mnemonic="LDLOAD", arg=int(num), raw=raw)
+        return LDCommand(mnemonic="LDLIST", arg=int(num) if num is not None else None, raw=raw)
 
     return None

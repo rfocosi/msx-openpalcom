@@ -64,6 +64,11 @@ class TestProtocol(unittest.TestCase):
             "?F": LDCommand("?F", raw="?F"),
             "?C": LDCommand("?C", raw="?C"),
             "?P": LDCommand("?P", raw="?P"),
+            "LDLIST": LDCommand("LDLIST", raw="LDLIST"),
+            "ldlist 0": LDCommand("LDLIST", arg=0, raw="LDLIST 0"),
+            "LDLIST 2": LDCommand("LDLIST", arg=2, raw="LDLIST 2"),
+            "LDLOAD 1": LDCommand("LDLOAD", arg=1, raw="LDLOAD 1"),
+            "LDLOAD 14": LDCommand("LDLOAD", arg=14, raw="LDLOAD 14"),
         }
         for raw, expected in cases.items():
             with self.subTest(raw=raw):
@@ -71,6 +76,7 @@ class TestProtocol(unittest.TestCase):
 
         self.assertIsNone(parse_command(""))
         self.assertIsNone(parse_command("BOGUS"))
+        self.assertIsNone(parse_command("LDLOAD"))
 
 
 class TestController(unittest.TestCase):
@@ -178,6 +184,97 @@ class TestController(unittest.TestCase):
             self.assertIn(0, video_modes)
             self.assertIn(1, video_modes)
             self.assertIn(2, video_modes)
+
+    def test_ldlist_pagination_and_ldload_hot_swap(self) -> None:
+        from openpalcom_laserdeck.media import load_selected_video
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            discs_dir = t / "discs"
+            discs_dir.mkdir()
+            files = []
+            for i in range(1, 24):
+                p = discs_dir / f"disc_{i:02d}.ogv"
+                p.write_bytes(b"")
+                files.append(p)
+            # Sibling chapters.json for disc_02
+            (discs_dir / "chapters.json").write_text(json.dumps({"1": 100, "2": 500}), encoding="utf-8")
+            state_file = t / "config" / "selected_video"
+
+            be = DryRunBackend()
+            ctrl = LDController(
+                be,
+                media_dirs=[discs_dir],
+                state_file=state_file,
+                active_video=files[0],
+                per_page=10,
+                list_timeout_s=12.0,
+                load_timeout_s=4.0,
+            )
+
+            # Page 1 (1..10) with active marker '*' on disc_01
+            ctrl.handle_line("LDLIST")
+            self.assertTrue(be.overlay_osd_enabled)
+            self.assertIn("Page 1/3", be.overlay_osd_text)
+            self.assertIn(" 1: * disc_01.ogv", be.overlay_osd_text)
+            self.assertIn("10:   disc_10.ogv", be.overlay_osd_text)
+            self.assertNotIn("11:", be.overlay_osd_text)
+
+            # Bare LDLIST while visible advances to page 2 (11..20)
+            ctrl.handle_line("LDLIST")
+            self.assertIn("Page 2/3", be.overlay_osd_text)
+            self.assertIn("11:   disc_11.ogv", be.overlay_osd_text)
+            self.assertIn("20:   disc_20.ogv", be.overlay_osd_text)
+
+            # Bare LDLIST again advances to page 3 (21..23)
+            ctrl.handle_line("LDLIST")
+            self.assertIn("Page 3/3", be.overlay_osd_text)
+            self.assertIn("21:   disc_21.ogv", be.overlay_osd_text)
+            self.assertIn("23:   disc_23.ogv", be.overlay_osd_text)
+
+            # Wraps back to page 1
+            ctrl.handle_line("LDLIST")
+            self.assertIn("Page 1/3", be.overlay_osd_text)
+
+            # Explicit jump and clamping
+            ctrl.handle_line("LDLIST 2")
+            self.assertIn("Page 2/3", be.overlay_osd_text)
+            ctrl.handle_line("LDLIST 99")
+            self.assertIn("Page 3/3", be.overlay_osd_text)
+
+            # Dismiss immediately with LDLIST 0
+            ctrl.handle_line("LDLIST 0")
+            self.assertFalse(be.overlay_osd_enabled)
+
+            # Auto-hide after list_timeout_s (12s)
+            ctrl.handle_line("LDLIST")
+            self.assertTrue(be.overlay_osd_enabled)
+            ctrl.poll_timers(now=ctrl._overlay_expires_at - 0.1)
+            self.assertTrue(be.overlay_osd_enabled)
+            ctrl.poll_timers(now=ctrl._overlay_expires_at + 0.1)
+            self.assertFalse(be.overlay_osd_enabled)
+
+            # LDLOAD 2 switches video, leaves PARKED, reloads chapters, persists state
+            ctrl.handle_line("PL")
+            self.assertEqual(ctrl.state, "PLAY")
+            ctrl.handle_line("LDLOAD 2")
+            self.assertEqual(be.video_path, str(files[1]))
+            self.assertEqual(ctrl.active_video, files[1])
+            self.assertEqual(ctrl.state, "PARK")
+            self.assertTrue(be.parked)
+            self.assertEqual(ctrl.chapters, {1: 100, 2: 500})
+            self.assertEqual(load_selected_video(state_file), files[1])
+            self.assertTrue(be.overlay_osd_enabled)
+            self.assertIn("LOADED #2 (PARKED)", be.overlay_osd_text)
+            self.assertIn("disc_02.ogv", be.overlay_osd_text)
+            ctrl.poll_timers(now=ctrl._overlay_expires_at + 0.1)
+            self.assertFalse(be.overlay_osd_enabled)
+
+            # Out-of-range LDLOAD shows notice without changing active video
+            ctrl.handle_line("LDLOAD 99")
+            self.assertEqual(ctrl.active_video, files[1])
+            self.assertTrue(be.overlay_osd_enabled)
+            self.assertIn("NOT FOUND", be.overlay_osd_text)
 
 
 class TestMpvBackendIpc(unittest.TestCase):
@@ -362,6 +459,101 @@ xwininfo: Window id: 0x3b8 (the root window) (has no name)
             self.assertEqual(_find_x11_windows("OpenGL renderer", exact=True), [0x1000002])
             self.assertEqual(_resolve_x11_capture_xid("0x1200008"), 0x1200008)
             self.assertEqual(_resolve_x11_capture_xid("openMSX"), 0x1200008)
+
+    def test_standby_frame_rendered_only_without_capture(self) -> None:
+        from openpalcom_laserdeck.backends.gstreamer_compositor import (
+            GStreamerCompositorBackend,
+            _render_standby_frame,
+        )
+
+        frame = _render_standby_frame(
+            320,
+            240,
+            ["OPENPALCOM LASERDECK", "READY - DISC PARKED", "VIDEO: TEST.MKV", "WAITING FOR MSX COMMANDS..."],
+        )
+        self.assertEqual(len(frame), 320 * 240 * 4)
+        self.assertNotEqual(frame, b"\x00\x00\x00\xff" * (320 * 240))
+        self.assertNotEqual(frame, b"\x0c\x18\x2c\xff" * (320 * 240))
+
+        be_none = GStreamerCompositorBackend(
+            video_path="test.mkv",
+            capture="none",
+            width=320,
+            height=240,
+        )
+        self.assertNotEqual(be_none._parked_frame, be_none._black_frame)
+
+        be_cap = GStreamerCompositorBackend(
+            video_path="test.mkv",
+            capture="test",
+            width=320,
+            height=240,
+        )
+        self.assertEqual(be_cap._parked_frame, be_cap._black_frame)
+
+    def test_overlay_osd_and_hot_swap_headless(self) -> None:
+        from openpalcom_laserdeck.backends.gstreamer_compositor import GStreamerCompositorBackend
+
+        with tempfile.TemporaryDirectory() as tmp:
+            v1 = Path(tmp) / "disc1.webm"
+            v2 = Path(tmp) / "disc2.webm"
+            for out_path, freq in ((v1, 440), (v2, 660)):
+                subprocess.run(
+                    [
+                        "ffmpeg",
+                        "-y",
+                        "-loglevel",
+                        "error",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        "testsrc=duration=1:size=320x240:rate=30",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        f"sine=frequency={freq}:duration=1",
+                        "-ac",
+                        "2",
+                        "-c:v",
+                        "libvpx",
+                        "-g",
+                        "10",
+                        "-b:v",
+                        "500k",
+                        "-c:a",
+                        "libvorbis",
+                        str(out_path),
+                    ],
+                    check=True,
+                    timeout=30,
+                )
+
+            be = GStreamerCompositorBackend(
+                video_path=v1,
+                capture="none",
+                width=720,
+                height=480,
+                fps=30.0,
+                output_fps=15,
+                use_gl=False,
+                video_sink="fakesink",
+                audio_sink="fakesink",
+            )
+            be.start()
+            try:
+                be.set_overlay_osd(True, "OPENPALCOM MEDIA (Page 1/1)\n 1: * disc1.webm\n 2:   disc2.webm\nLDLOAD(n) to load | LDLIST(0) to hide")
+                time.sleep(0.25)
+                be.load_video(v2)
+                self.assertTrue(be._parked)
+                self.assertEqual(be.video_path, str(v2))
+                be.play(1.0)
+                time.sleep(0.25)
+                be.set_overlay_osd(False, "")
+                time.sleep(0.15)
+            finally:
+                be.stop()
+
+            self.assertEqual(be.errors, [], f"GStreamer pipeline errors: {be.errors}")
 
 
 class TestPalcomFsk(unittest.TestCase):

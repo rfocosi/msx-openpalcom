@@ -48,6 +48,131 @@ void main() {
 """
 
 
+# Compact 5x7 uppercase bitmap font for the parked standby screen (capture="none").
+_FONT_5X7: dict[str, tuple[str, ...]] = {
+    " ": ("00000", "00000", "00000", "00000", "00000", "00000", "00000"),
+    "-": ("00000", "00000", "00000", "11111", "00000", "00000", "00000"),
+    ":": ("00000", "00100", "00100", "00000", "00100", "00100", "00000"),
+    ".": ("00000", "00000", "00000", "00000", "00000", "01100", "01100"),
+    "/": ("00001", "00010", "00010", "00100", "01000", "01000", "10000"),
+    "_": ("00000", "00000", "00000", "00000", "00000", "00000", "11111"),
+    "(": ("00010", "00100", "01000", "01000", "01000", "00100", "00010"),
+    ")": ("01000", "00100", "00010", "00010", "00010", "00100", "01000"),
+    "0": ("01110", "10001", "10011", "10101", "11001", "10001", "01110"),
+    "1": ("00100", "01100", "00100", "00100", "00100", "00100", "01110"),
+    "2": ("01110", "10001", "00001", "00110", "01000", "10000", "11111"),
+    "3": ("11110", "00001", "00001", "01110", "00001", "00001", "11110"),
+    "4": ("00010", "00110", "01010", "10010", "11111", "00010", "00010"),
+    "5": ("11111", "10000", "11110", "00001", "00001", "10001", "01110"),
+    "6": ("00110", "01000", "10000", "11110", "10001", "10001", "01110"),
+    "7": ("11111", "00001", "00010", "00100", "01000", "01000", "01000"),
+    "8": ("01110", "10001", "10001", "01110", "10001", "10001", "01110"),
+    "9": ("01110", "10001", "10001", "01111", "00001", "00010", "01100"),
+    "A": ("01110", "10001", "10001", "11111", "10001", "10001", "10001"),
+    "B": ("11110", "10001", "10001", "11110", "10001", "10001", "11110"),
+    "C": ("01110", "10001", "10000", "10000", "10000", "10001", "01110"),
+    "D": ("11100", "10010", "10001", "10001", "10001", "10010", "11100"),
+    "E": ("11111", "10000", "10000", "11110", "10000", "10000", "11111"),
+    "F": ("11111", "10000", "10000", "11110", "10000", "10000", "10000"),
+    "G": ("01110", "10001", "10000", "10111", "10001", "10001", "01110"),
+    "H": ("10001", "10001", "10001", "11111", "10001", "10001", "10001"),
+    "I": ("01110", "00100", "00100", "00100", "00100", "00100", "01110"),
+    "J": ("00111", "00010", "00010", "00010", "10010", "10010", "01100"),
+    "K": ("10001", "10010", "10100", "11000", "10100", "10010", "10001"),
+    "L": ("10000", "10000", "10000", "10000", "10000", "10000", "11111"),
+    "M": ("10001", "11011", "10101", "10101", "10001", "10001", "10001"),
+    "N": ("10001", "11001", "10101", "10011", "10001", "10001", "10001"),
+    "O": ("01110", "10001", "10001", "10001", "10001", "10001", "01110"),
+    "P": ("11110", "10001", "10001", "11110", "10000", "10000", "10000"),
+    "Q": ("01110", "10001", "10001", "10001", "10101", "10010", "01101"),
+    "R": ("11110", "10001", "10001", "11110", "10100", "10010", "10001"),
+    "S": ("01111", "10000", "10000", "01110", "00001", "00001", "11110"),
+    "T": ("11111", "00100", "00100", "00100", "00100", "00100", "00100"),
+    "U": ("10001", "10001", "10001", "10001", "10001", "10001", "01110"),
+    "V": ("10001", "10001", "10001", "10001", "10001", "01010", "00100"),
+    "W": ("10001", "10001", "10001", "10101", "10101", "11011", "10001"),
+    "X": ("10001", "10001", "01010", "00100", "01010", "10001", "10001"),
+    "Y": ("10001", "10001", "01010", "00100", "00100", "00100", "00100"),
+    "Z": ("11111", "00001", "00010", "00100", "01000", "10000", "11111"),
+}
+
+
+def _render_standby_frame(width: int, height: int, lines: list[str]) -> bytes:
+    """Render centered crisp text on a dark navy RGBA frame."""
+    bg = b"\x0c\x18\x2c\xff"
+    buf = bytearray(bg * (width * height))
+    if not lines or width <= 0 or height <= 0:
+        return bytes(buf)
+
+    clean_lines = [line.upper() for line in lines]
+    max_len = max((len(line) for line in clean_lines), default=1)
+    scale = min(max(1, (width * 4) // max(1, max_len * 6 * 5)), max(1, height // 180), 3)
+    char_w = 6 * scale
+    char_h = 7 * scale
+    line_step = 12 * scale
+    total_h = (len(clean_lines) - 1) * line_step + char_h
+    start_y = max(0, (height - total_h) // 2)
+
+    title_color = b"\x66\xe0\xff\xff"
+    text_color = b"\xe8\xf0\xf8\xff"
+
+    for row_idx, raw_line in enumerate(clean_lines):
+        color = title_color if row_idx == 0 else text_color
+        max_chars = max(1, (width - 8) // char_w)
+        line = raw_line[:max_chars]
+        line_w = len(line) * char_w - scale
+        x0 = max(0, (width - line_w) // 2)
+        y0 = start_y + row_idx * line_step
+        for col_idx, ch in enumerate(line):
+            glyph = _FONT_5X7.get(ch, _FONT_5X7[" "])
+            cx = x0 + col_idx * char_w
+            for gy, bits in enumerate(glyph):
+                for gx, bit in enumerate(bits):
+                    if bit != "1":
+                        continue
+                    px_start = cx + gx * scale
+                    py_start = y0 + gy * scale
+                    for sy in range(scale):
+                        py = py_start + sy
+                        if py < 0 or py >= height:
+                            continue
+                        row_off = py * width * 4
+                        for sx in range(scale):
+                            px = px_start + sx
+                            if 0 <= px < width:
+                                off = row_off + px * 4
+                                buf[off : off + 4] = color
+    return bytes(buf)
+
+
+def _build_overlay_backdrop(width: int, height: int, line_count: int) -> bytes:
+    """Create a transparent RGBA frame with a translucent dark card & cyan border."""
+    buf = bytearray(width * height * 4)
+    if width < 40 or height < 40:
+        return bytes(buf)
+
+    x0 = 16
+    x1 = width - 16
+    y0 = 16
+    y1 = min(height - 16, 46 + max(1, line_count) * 24)
+    bg = b"\x08\x12\x24\xf0"
+    border = b"\x40\xc0\xf0\xf0"
+    span_w = x1 - x0
+    row_bg = bg * span_w
+    row_border = border * span_w
+
+    for y in range(y0, y1):
+        row_off = (y * width + x0) * 4
+        if y < y0 + 2 or y >= y1 - 2:
+            buf[row_off : row_off + span_w * 4] = row_border
+        else:
+            buf[row_off : row_off + span_w * 4] = row_bg
+            buf[row_off : row_off + 8] = border + border
+            buf[row_off + (span_w - 2) * 4 : row_off + span_w * 4] = border + border
+
+    return bytes(buf)
+
+
 def _request_pad(element, name: str):
     if hasattr(element, "request_pad_simple"):
         return element.request_pad_simple(name)
@@ -195,7 +320,25 @@ class GStreamerCompositorBackend(LDPlayerBackend):
         self._lock = threading.Lock()
         self._frame_size = width * height * 4
         self._black_frame = b"\x00\x00\x00\xff" * (width * height)
+        self._transparent_frame = b"\x00\x00\x00\x00" * (width * height)
+        if self.capture == "none":
+            self._parked_frame = _render_standby_frame(
+                width,
+                height,
+                [
+                    "OPENPALCOM LASERDECK",
+                    "READY - DISC PARKED",
+                    f"VIDEO: {Path(self.video_path).name}",
+                    "WAITING FOR MSX COMMANDS...",
+                ],
+            )
+        else:
+            self._parked_frame = self._black_frame
         self._latest_ld_frame: bytes = self._black_frame
+        self._overlay_enabled: bool = False
+        self._overlay_text: str = ""
+        self._overlay_frame: bytes = self._transparent_frame
+        self._overlay_dirty: bool = True
         self._parked = True
         self._last_frame_num = 0
         self._current_rate = 1.0
@@ -213,6 +356,9 @@ class GStreamerCompositorBackend(LDPlayerBackend):
         self._ld_pad = None
         self._msx_pad = None
         self._msx_key = None
+        self._osd_src = None
+        self._menu_osd = None
+        self._osd_pad = None
 
         self._stop_pusher = threading.Event()
         self._pusher_thread: threading.Thread | None = None
@@ -629,6 +775,63 @@ class GStreamerCompositorBackend(LDPlayerBackend):
 
             self._msx_pad = msx_pad
 
+        # Top-layer OSD overlay branch (zorder=2) for media list & load notices
+        osd_src = self._make(Gst, "appsrc", "osd_src")
+        osd_src.set_property("is-live", True)
+        osd_src.set_property("format", Gst.Format.TIME)
+        osd_src.set_property("do-timestamp", True)
+        osd_src.set_property("block", False)
+        osd_src.set_property("max-bytes", self._frame_size * 2)
+        osd_src.set_property(
+            "caps",
+            Gst.Caps.from_string(
+                f"video/x-raw,format=RGBA,width={self.width},height={self.height},framerate=0/1"
+            ),
+        )
+        osd_q = self._make(Gst, "queue", "comp_osd_q")
+        osd_q.set_property("max-size-buffers", 2)
+        osd_q.set_property("leaky", 2)  # downstream
+        menu_osd = self._make(Gst, "textoverlay", "menu_osd")
+        menu_osd.set_property("silent", True)
+        menu_osd.set_property("valignment", "top")
+        menu_osd.set_property("halignment", "left")
+        menu_osd.set_property("line-alignment", "left")
+        menu_osd.set_property("xpad", 32)
+        menu_osd.set_property("ypad", 26)
+        menu_osd.set_property("font-desc", "DejaVu Sans Mono Bold 14")
+        menu_osd.set_property("shaded-background", False)
+        menu_osd.set_property("draw-outline", True)
+        menu_osd.set_property("draw-shadow", False)
+        menu_osd.set_property("color", 0xFFFFFFFF)
+        menu_osd.set_property("outline-color", 0xFF000000)
+
+        osd_vconv_in = self._make(Gst, "videoconvert", "osd_vconv_in")
+        osd_vconv = self._make(Gst, "videoconvert", "osd_vconv")
+        for el in (osd_src, osd_q, osd_vconv_in, menu_osd, osd_vconv):
+            pipe.add(el)
+        osd_src.link(osd_q)
+        osd_q.link(osd_vconv_in)
+        osd_vconv_in.link(menu_osd)
+        menu_osd.link(osd_vconv)
+
+        osd_pad = _request_pad(mix, "sink_%u")
+        osd_pad.set_property("zorder", 2)
+        osd_pad.set_property("alpha", 0.0)
+        if self.use_gl:
+            osd_up = self._make(Gst, "glupload", "osd_glup")
+            osd_cc = self._make(Gst, "glcolorconvert", "osd_glcc")
+            for el in (osd_up, osd_cc):
+                pipe.add(el)
+            osd_vconv.link(osd_up)
+            osd_up.link(osd_cc)
+            osd_cc.get_static_pad("src").link(osd_pad)
+        else:
+            osd_vconv.get_static_pad("src").link(osd_pad)
+
+        self._osd_src = osd_src
+        self._menu_osd = menu_osd
+        self._osd_pad = osd_pad
+
         self._comp_pipeline = pipe
 
     def _on_ld_sample(self, sink):
@@ -655,15 +858,36 @@ class GStreamerCompositorBackend(LDPlayerBackend):
     def _push_loop(self) -> None:
         Gst = self._gst
         interval = 1.0 / max(1, self.output_fps)
+        last_osd_push = 0.0
         while not self._stop_pusher.is_set():
             t0 = time.monotonic()
             with self._lock:
-                frame = self._black_frame if self._parked else self._latest_ld_frame
+                frame = self._parked_frame if self._parked else self._latest_ld_frame
+                osd_dirty = self._overlay_dirty
+                osd_enabled = self._overlay_enabled
+                osd_text = self._overlay_text
+                osd_frame = self._overlay_frame
+                if osd_dirty:
+                    self._overlay_dirty = False
+
             buf = Gst.Buffer.new_allocate(None, len(frame), None)
             buf.fill(0, frame)
             ret = self._ld_src.emit("push-buffer", buf)
             if ret in (Gst.FlowReturn.FLUSHING, Gst.FlowReturn.EOS, Gst.FlowReturn.ERROR):
                 break
+
+            if self._osd_src is not None and (osd_dirty or last_osd_push == 0.0 or (t0 - last_osd_push) >= 0.5):
+                if osd_dirty:
+                    if self._menu_osd is not None:
+                        self._menu_osd.set_property("text", osd_text)
+                        self._menu_osd.set_property("silent", not osd_enabled)
+                    if self._osd_pad is not None:
+                        self._osd_pad.set_property("alpha", 1.0 if osd_enabled else 0.0)
+                osd_buf = Gst.Buffer.new_allocate(None, len(osd_frame), None)
+                osd_buf.fill(0, osd_frame)
+                self._osd_src.emit("push-buffer", osd_buf)
+                last_osd_push = t0
+
             elapsed = time.monotonic() - t0
             remaining = interval - elapsed
             if remaining > 0:
@@ -850,6 +1074,75 @@ class GStreamerCompositorBackend(LDPlayerBackend):
         self._osd.set_property("silent", not enabled)
         if enabled:
             self._osd.set_property("text", text or f"{self._last_frame_num:05d}")
+
+    def set_overlay_osd(self, enabled: bool, text: str = "") -> None:
+        if enabled:
+            line_count = len(text.splitlines()) if text else 1
+            backdrop = _build_overlay_backdrop(self.width, self.height, line_count)
+        else:
+            backdrop = self._transparent_frame
+        with self._lock:
+            self._overlay_enabled = enabled
+            self._overlay_text = text if enabled else ""
+            self._overlay_frame = backdrop
+            self._overlay_dirty = True
+
+    def load_video(self, video_path: str | Path) -> None:
+        """Hot-swap the LD decoder pipeline while keeping the live compositor running."""
+        Gst = self._gst
+        new_path = str(video_path)
+        with self._lock:
+            self._parked = True
+            self._last_frame_num = 0
+            self._current_rate = 1.0
+            self._latest_ld_frame = self._black_frame
+
+        if Gst is not None:
+            if self._cas_pipeline is not None:
+                self._drain_bus_errors(self._cas_pipeline, "cas_remod")
+                self._cas_pipeline.set_state(Gst.State.NULL)
+                self._cas_pipeline = None
+            if self._ld_pipeline is not None:
+                self._drain_bus_errors(self._ld_pipeline, "openpalcom_laserdeck")
+                self._ld_pipeline.set_state(Gst.State.NULL)
+                self._ld_pipeline = None
+
+        if self._remod_dir is not None:
+            self._remod_dir.cleanup()
+            self._remod_dir = None
+            self._remod_wav_path = None
+
+        self.video_path = new_path
+        if self.capture == "none":
+            new_standby = _render_standby_frame(
+                self.width,
+                self.height,
+                [
+                    "OPENPALCOM LASERDECK",
+                    "READY - DISC PARKED",
+                    f"VIDEO: {Path(new_path).name}",
+                    "WAITING FOR MSX COMMANDS...",
+                ],
+            )
+            with self._lock:
+                self._parked_frame = new_standby
+
+        if Gst is None:
+            return
+
+        if self.cas_remod and self.cas_audio_sink_name:
+            self._prepare_remod_wav()
+
+        self._build_ld_pipeline(Gst)
+        self._ld_pipeline.set_state(Gst.State.PAUSED)
+        ret, _, _ = self._ld_pipeline.get_state(5 * Gst.SECOND)
+        if ret == Gst.StateChangeReturn.FAILURE:
+            self._drain_bus_errors(self._ld_pipeline, "openpalcom_laserdeck")
+            raise RuntimeError(f"Failed to preroll new LD video {new_path!r}: {self.errors}")
+
+        if self._osd_enabled and self._osd is not None:
+            self._osd.set_property("silent", False)
+            self._osd.set_property("text", "00000")
 
     def get_current_frame(self) -> int:
         if self._ld_pipeline is not None and self._gst is not None:

@@ -49,10 +49,12 @@ done
 for dev in /dev/ttyACM* /dev/ttyUSB*; do
     [ -e "${dev}" ] && chgrp dialout "${dev}" 2>/dev/null && chmod 0660 "${dev}" 2>/dev/null || true
 done
+[ -e /dev/tty1 ] && chgrp tty /dev/tty1 2>/dev/null && chmod 0660 /dev/tty1 2>/dev/null || true
 
-# 3. Start seatd so non-root 'openpalcom' can run cage (Wayland kiosk)
+# 3. Activate VT 1 and start seatd so non-root 'openpalcom' can run cage (Wayland kiosk)
+chvt 1 2>/dev/null || true
 if [ -x /usr/bin/seatd ]; then
-    /usr/bin/seatd -g video -l error >/tmp/seatd.log 2>&1 &
+    /usr/bin/seatd -g video -l info >/tmp/seatd.log 2>&1 &
     i=0
     while [ ! -S /run/seatd.sock ] && [ "$i" -lt 40 ]; do
         usleep 50000 2>/dev/null || sleep 1
@@ -63,9 +65,16 @@ fi
 # 4. Expand LDDATA to full SD card (exFAT) on first boot and mount at /lddata
 [ -x /usr/libexec/expand-lddata.sh ] && /usr/libexec/expand-lddata.sh || true
 mkdir -p /lddata
+LDDATA_DEV=""
 if [ -b /dev/mmcblk0p3 ]; then
-    mount -t exfat -o rw,noatime,utf8,uid=1000,gid=1000,umask=0022 /dev/mmcblk0p3 /lddata 2>/dev/null || \
-    mount -t vfat -o rw,noatime,flush,utf8,shortname=mixed,uid=1000,gid=1000,umask=0022 /dev/mmcblk0p3 /lddata 2>/dev/null || true
+    LDDATA_DEV="/dev/mmcblk0p3"
+elif [ -b /dev/mmcblk1p3 ]; then
+    LDDATA_DEV="/dev/mmcblk1p3"
+fi
+if [ -n "${LDDATA_DEV}" ]; then
+    mount -t exfat -o rw,noatime,iocharset=utf8,uid=1000,gid=1000,umask=0022 "${LDDATA_DEV}" /lddata 2>/dev/null || \
+    mount -t exfat -o rw,noatime,uid=1000,gid=1000,umask=0022 "${LDDATA_DEV}" /lddata 2>/dev/null || \
+    mount -t vfat -o rw,noatime,flush,utf8,shortname=mixed,uid=1000,gid=1000,umask=0022 "${LDDATA_DEV}" /lddata 2>/dev/null || true
 fi
 
 # 5. Route ALSA to the active HDMI port (Pi 4/5 dual-HDMI) and unmute PCM
@@ -113,9 +122,42 @@ if [ -x /usr/libexec/openpalcom-net.sh ]; then
 fi
 
 # 7. Run openpalcom-laserdeck-launch in a resilient loop (recovers if USB devices are replugged)
+chvt 1 2>/dev/null || true
 while true; do
+    RC=0
     if [ -x /usr/bin/openpalcom-laserdeck-launch ]; then
-        su -s /bin/sh openpalcom -c /usr/bin/openpalcom-laserdeck-launch || true
+        su -s /bin/sh openpalcom -c /usr/bin/openpalcom-laserdeck-launch || RC=$?
     fi
-    sleep 2
+    if [ "${RC}" -ne 0 ]; then
+        if grep -q ' /lddata ' /proc/mounts 2>/dev/null && [ -w /lddata ]; then
+            {
+                echo "=== openpalcom-laserdeck exited with code ${RC} ==="
+                echo "--- /tmp/openpalcom-laserdeck.log ---"
+                cat /tmp/openpalcom-laserdeck.log 2>/dev/null || true
+                echo "--- /tmp/seatd.log ---"
+                cat /tmp/seatd.log 2>/dev/null || true
+                echo "--- /tmp/expand-lddata.log ---"
+                cat /tmp/expand-lddata.log 2>/dev/null || true
+                echo "--- DEVICES ---"
+                ls -la /dev/dri /dev/video* /dev/tty1 /dev/ttyACM* /dev/ttyUSB* 2>&1 || true
+                echo "--- MOUNTS ---"
+                mount 2>&1 || true
+                echo "--- DMESG TAIL ---"
+                dmesg | tail -n 60 2>&1 || true
+            } > /lddata/last-error.log 2>/dev/null || true
+            sync
+        fi
+        chvt 1 2>/dev/null || true
+        if [ -w /dev/tty1 ]; then
+            printf '\033[2J\033[H\n\n' > /dev/tty1
+            printf '  OpenPalcom LaserDeck - Launch Error (code %s)\n' "${RC}" > /dev/tty1
+            printf '  ---------------------------------------------\n\n' > /dev/tty1
+            tail -n 20 /tmp/openpalcom-laserdeck.log > /dev/tty1 2>/dev/null || true
+            printf '\n  Diagnostics saved to LDDATA/last-error.log (if mounted).\n' > /dev/tty1
+            printf '  Retrying in 5 seconds...\n' > /dev/tty1
+        fi
+        sleep 5
+    else
+        sleep 2
+    fi
 done

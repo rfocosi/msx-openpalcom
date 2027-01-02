@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any
 
 log = logging.getLogger(__name__)
@@ -41,6 +42,12 @@ class LDPlayerBackend:
     def set_osd(self, enabled: bool, text: str = "") -> None:
         raise NotImplementedError
 
+    def load_video(self, video_path: str | Path) -> None:
+        """Optional hook to hot-swap the active LaserDisc video file (left parked)."""
+
+    def set_overlay_osd(self, enabled: bool, text: str = "") -> None:
+        """Optional hook to show/hide a top-layer status/menu OSD overlay."""
+
     def trigger_ld_boot(self) -> None:
         """Optional hook called on LD\\r to start re-modulated cassette audio."""
 
@@ -65,6 +72,9 @@ class DryRunBackend(LDPlayerBackend):
         self.video_mode: int = 1
         self.osd_enabled: bool = False
         self.osd_text: str = ""
+        self.video_path: str | None = None
+        self.overlay_osd_enabled: bool = False
+        self.overlay_osd_text: str = ""
 
     def start(self) -> None:
         self.events.append(("start", None))
@@ -119,6 +129,20 @@ class DryRunBackend(LDPlayerBackend):
         self.osd_text = text
         self.events.append(("set_osd", (enabled, text)))
         log.info("[dryrun] set_osd(enabled=%s, text=%r)", enabled, text)
+
+    def load_video(self, video_path: str | Path) -> None:
+        self.video_path = str(video_path)
+        self.playing = False
+        self.parked = True
+        self.current_frame = 0
+        self.events.append(("load_video", str(video_path)))
+        log.info("[dryrun] load_video(%r)", str(video_path))
+
+    def set_overlay_osd(self, enabled: bool, text: str = "") -> None:
+        self.overlay_osd_enabled = enabled
+        self.overlay_osd_text = text
+        self.events.append(("set_overlay_osd", (enabled, text)))
+        log.info("[dryrun] set_overlay_osd(enabled=%s, text=%r)", enabled, text)
 
     def trigger_ld_boot(self) -> None:
         self.events.append(("trigger_ld_boot", None))

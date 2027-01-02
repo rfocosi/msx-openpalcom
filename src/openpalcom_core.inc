@@ -210,6 +210,14 @@ CMD_TABLE:
         .db     0
         .dw     CMD_LDRAW
 
+        .ascii  "LDLIST"
+        .db     0
+        .dw     CMD_LDLIST
+
+        .ascii  "LDLOAD"
+        .db     0
+        .dw     CMD_LDLOAD
+
         .ascii  "DEF UNIV"
         .db     0
         .dw     CMD_STUB
@@ -566,6 +574,56 @@ CMD_LDRAW:
         ld      a, #0x0D
         call    SEND_BYTE
 20$:
+        pop     hl
+        ret
+
+; CALL LDLIST  |  CALL LDLIST(<page>)
+;   bare   -> send LDLIST\r (show page 1 or advance to next page if visible)
+;   <page> -> send LDLIST <page>\r (0 = hide, >=1 = jump to page)
+CMD_LDLIST:
+        cp      #'('
+        jr      z, 10$
+        push    hl
+        ld      hl, #STR_LDLIST_CR
+        call    SEND_STR
+        pop     hl
+        ret
+10$:
+        inc     hl              ; Consume '('
+        call    CALL_GETBYT     ; A = page (0..255)
+        push    af
+        call    EXPECT_RPAREN
+        pop     af
+        push    hl
+        push    af
+        ld      hl, #STR_LDLIST_SP
+        call    SEND_STR
+        pop     af
+        ld      e, a
+        ld      d, #0
+        call    SEND_UINT16
+        ld      a, #0x0D
+        call    SEND_BYTE
+        pop     hl
+        ret
+
+; CALL LDLOAD(<n>) - Sends "LDLOAD <n>\r" (1-based media index)
+CMD_LDLOAD:
+        call    EXPECT_LPAREN
+        call    CALL_GETBYT     ; A = media index (0..255)
+        push    af
+        call    EXPECT_RPAREN
+        pop     af
+        push    hl
+        push    af
+        ld      hl, #STR_LDLOAD_SP
+        call    SEND_STR
+        pop     af
+        ld      e, a
+        ld      d, #0
+        call    SEND_UINT16
+        ld      a, #0x0D
+        call    SEND_BYTE
         pop     hl
         ret
 
@@ -1216,6 +1274,12 @@ STR_PL_CR:      .ascii  "PL"
                 .db     0x0D, 0
 STR_LD_CR:      .ascii  "LD"
                 .db     0x0D, 0
+STR_LDLIST_CR:  .ascii  "LDLIST"
+                .db     0x0D, 0
+STR_LDLIST_SP:  .ascii  "LDLIST "
+                .db     0
+STR_LDLOAD_SP:  .ascii  "LDLOAD "
+                .db     0
 STR_RUN_CAS:    .ascii  "RUN"
                 .db     0x22
                 .ascii  "CAS:"

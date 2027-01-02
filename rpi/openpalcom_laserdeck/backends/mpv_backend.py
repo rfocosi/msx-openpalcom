@@ -187,6 +187,19 @@ class MpvBackend(LDPlayerBackend):
         else:
             self._send(["set_property", "osd-msg1", ""])
 
+    def load_video(self, video_path: str | Path) -> None:
+        self.video_path = str(video_path)
+        self._send(["loadfile", self.video_path, "replace"])
+        self._send(["set_property", "pause", True])
+        self._send(["set_property", "vid", "no"])
+        self._current_frame = 0
+
+    def set_overlay_osd(self, enabled: bool, text: str = "") -> None:
+        if enabled:
+            self._send(["set_property", "osd-msg2", text])
+        else:
+            self._send(["set_property", "osd-msg2", ""])
+
     def get_current_frame(self) -> int:
         reply = self._send(["get_property", "estimated-frame-number"])
         if reply and reply.get("error") == "success" and isinstance(reply.get("data"), (int, float)):

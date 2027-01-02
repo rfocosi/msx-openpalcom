@@ -127,6 +127,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=2400,
         help="Baud rate for --cas-remod synthesized MSX cassette audio (default: 2400)",
     )
+    p.add_argument(
+        "--media-dir",
+        action="append",
+        default=None,
+        help="Override media scan directory for LDLIST/LDLOAD (may be repeated)",
+    )
+    p.add_argument(
+        "--state-file",
+        default=None,
+        help="Optional path to persist the selected video across reboots (LDLOAD)",
+    )
     p.add_argument("--verbose", "-v", action="store_true", help="Enable debug logging")
     return p.parse_args(argv)
 
@@ -146,6 +157,9 @@ def main(argv: list[str] | None = None) -> int:
         fps=args.fps,
         chapters=chapters,
         ack_callback=cmd_input.write_reply,
+        media_dirs=[Path(d) for d in args.media_dir] if args.media_dir else None,
+        state_file=Path(args.state_file) if args.state_file else None,
+        active_video=Path(args.video) if args.video else None,
     )
 
     running = True
@@ -171,6 +185,7 @@ def main(argv: list[str] | None = None) -> int:
                     cmd_input.write_reply(reply)
 
             controller.poll_stop_marker()
+            controller.poll_timers()
 
             if args.once:
                 if isinstance(cmd_input, FileTailInput):

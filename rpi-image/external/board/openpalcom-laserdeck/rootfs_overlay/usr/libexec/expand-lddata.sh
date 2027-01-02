@@ -4,14 +4,24 @@
 # LaserDisc video files work on Windows, macOS, and Linux.
 # Falls back to FAT32 only if mkfs.exfat is unavailable.
 
-[ -b /dev/mmcblk0p3 ] || exit 0
-[ -r /sys/block/mmcblk0/size ] || exit 0
-[ -r /sys/block/mmcblk0/mmcblk0p3/start ] || exit 0
-[ -r /sys/block/mmcblk0/mmcblk0p3/size ] || exit 0
+MMC_DEV=""
+if [ -b /dev/mmcblk0p3 ]; then
+    MMC_DEV="mmcblk0"
+elif [ -b /dev/mmcblk1p3 ]; then
+    MMC_DEV="mmcblk1"
+else
+    exit 0
+fi
+DISK="/dev/${MMC_DEV}"
+PART3="/dev/${MMC_DEV}p3"
 
-DISK_SECTORS="$(cat /sys/block/mmcblk0/size 2>/dev/null || echo 0)"
-P3_START="$(cat /sys/block/mmcblk0/mmcblk0p3/start 2>/dev/null || echo 0)"
-P3_SIZE="$(cat /sys/block/mmcblk0/mmcblk0p3/size 2>/dev/null || echo 0)"
+[ -r "/sys/block/${MMC_DEV}/size" ] || exit 0
+[ -r "/sys/block/${MMC_DEV}/${MMC_DEV}p3/start" ] || exit 0
+[ -r "/sys/block/${MMC_DEV}/${MMC_DEV}p3/size" ] || exit 0
+
+DISK_SECTORS="$(cat "/sys/block/${MMC_DEV}/size" 2>/dev/null || echo 0)"
+P3_START="$(cat "/sys/block/${MMC_DEV}/${MMC_DEV}p3/start" 2>/dev/null || echo 0)"
+P3_SIZE="$(cat "/sys/block/${MMC_DEV}/${MMC_DEV}p3/size" 2>/dev/null || echo 0)"
 
 [ "${DISK_SECTORS}" -gt 0 ] 2>/dev/null || exit 0
 [ "${P3_START}" -gt 0 ] 2>/dev/null || exit 0
@@ -36,8 +46,8 @@ NEW_MNT="/tmp/lddata-new"
 BAK_DIR="/tmp/lddata-backup"
 
 mkdir -p "${OLD_MNT}"
-if ! mount -t exfat -o ro /dev/mmcblk0p3 "${OLD_MNT}" 2>/dev/null && \
-   ! mount -t vfat -o ro /dev/mmcblk0p3 "${OLD_MNT}" 2>/dev/null; then
+if ! mount -t exfat -o ro "${PART3}" "${OLD_MNT}" 2>/dev/null && \
+   ! mount -t vfat -o ro "${PART3}" "${OLD_MNT}" 2>/dev/null; then
     rmdir "${OLD_MNT}" 2>/dev/null || true
     exit 0
 fi
@@ -82,31 +92,31 @@ else
     FS_TYPE="vfat"
 fi
 
-if ! printf '%s,%s,%s\n' "${P3_START}" "${TARGET_SECTORS}" "${PART_TYPE}" | sfdisk -N 3 --no-reread --force /dev/mmcblk0 >>/tmp/expand-lddata.log 2>&1; then
+if ! printf '%s,%s,%s\n' "${P3_START}" "${TARGET_SECTORS}" "${PART_TYPE}" | sfdisk -N 3 --no-reread --force "${DISK}" >>/tmp/expand-lddata.log 2>&1; then
     rm -rf "${BAK_DIR}"
     exit 0
 fi
 
-if ! resizepart /dev/mmcblk0 3 "${TARGET_SECTORS}" >>/tmp/expand-lddata.log 2>&1; then
+if ! resizepart "${DISK}" 3 "${TARGET_SECTORS}" >>/tmp/expand-lddata.log 2>&1; then
     rm -rf "${BAK_DIR}"
     exit 0
 fi
 
 if [ "${FS_TYPE}" = "exfat" ]; then
-    if ! mkfs.exfat -L LDDATA /dev/mmcblk0p3 >>/tmp/expand-lddata.log 2>&1; then
+    if ! mkfs.exfat -L LDDATA "${PART3}" >>/tmp/expand-lddata.log 2>&1; then
         rm -rf "${BAK_DIR}"
         exit 0
     fi
 else
-    if ! mkfs.vfat -F 32 -n LDDATA /dev/mmcblk0p3 >>/tmp/expand-lddata.log 2>&1; then
+    if ! mkfs.vfat -F 32 -n LDDATA "${PART3}" >>/tmp/expand-lddata.log 2>&1; then
         rm -rf "${BAK_DIR}"
         exit 0
     fi
 fi
 
 mkdir -p "${NEW_MNT}"
-if mount -t "${FS_TYPE}" -o rw,noatime,utf8 /dev/mmcblk0p3 "${NEW_MNT}" >>/tmp/expand-lddata.log 2>&1 || \
-   mount -t "${FS_TYPE}" -o rw,noatime /dev/mmcblk0p3 "${NEW_MNT}" >>/tmp/expand-lddata.log 2>&1; then
+if mount -t "${FS_TYPE}" -o rw,noatime,iocharset=utf8 "${PART3}" "${NEW_MNT}" >>/tmp/expand-lddata.log 2>&1 || \
+   mount -t "${FS_TYPE}" -o rw,noatime "${PART3}" "${NEW_MNT}" >>/tmp/expand-lddata.log 2>&1; then
     cp -a "${BAK_DIR}/." "${NEW_MNT}/" >>/tmp/expand-lddata.log 2>&1 || true
     sync
     umount "${NEW_MNT}" 2>/dev/null || true

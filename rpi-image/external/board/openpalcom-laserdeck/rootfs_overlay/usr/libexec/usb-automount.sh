@@ -10,7 +10,8 @@ MNT="/media/usb/${NAME}"
 case "${ACT}" in
     add)
         mkdir -p "${MNT}"
-        mount -t exfat -o ro,utf8 "${DEV}" "${MNT}" 2>/dev/null || \
+        mount -t exfat -o ro,iocharset=utf8 "${DEV}" "${MNT}" 2>/dev/null || \
+        mount -t exfat -o ro "${DEV}" "${MNT}" 2>/dev/null || \
         mount -t vfat -o ro,utf8,shortname=mixed "${DEV}" "${MNT}" 2>/dev/null || \
         mount -o ro "${DEV}" "${MNT}" 2>/dev/null || \
         rmdir "${MNT}" 2>/dev/null || true
